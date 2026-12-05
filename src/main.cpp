@@ -22,11 +22,21 @@
 #include <VectorFontSupport.h>
 #include <WiFi.h>
 #include <XteinkDetect.h>
+#if CROSSNEXT_ENGLISH_ONLY
+// Latin + Vietnamese UI cuts without Hebrew/Arabic/Cyrillic; see
+// lib/EpdFont/scripts/convert-builtin-fonts.sh. Same symbols as below.
+#include <builtinFonts/latin/notosans_8_regular.h>
+#include <builtinFonts/latin/ubuntu_10_bold.h>
+#include <builtinFonts/latin/ubuntu_10_regular.h>
+#include <builtinFonts/latin/ubuntu_12_bold.h>
+#include <builtinFonts/latin/ubuntu_12_regular.h>
+#else
 #include <builtinFonts/notosans_8_regular.h>
 #include <builtinFonts/ubuntu_10_bold.h>
 #include <builtinFonts/ubuntu_10_regular.h>
 #include <builtinFonts/ubuntu_12_bold.h>
 #include <builtinFonts/ubuntu_12_regular.h>
+#endif
 #include <driver/gpio.h>
 #include <esp_sntp.h>
 #ifndef SIMULATOR

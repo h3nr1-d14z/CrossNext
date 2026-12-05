@@ -4,7 +4,9 @@
 #include <cstring>
 #include <numeric>
 
+#if !CROSSNEXT_ENGLISH_ONLY
 #include "SpanishWords.generated.h"
+#endif
 #include "WordleWords.generated.h"
 
 namespace localwordle {
@@ -28,6 +30,28 @@ struct Bank {
   const char* guesses;
   int accepted;
 };
+#if CROSSNEXT_ENGLISH_ONLY
+// English-only builds keep just the curated answers in flash. Guesses outside
+// them are accepted through the SD vocabulary (NativeWordle::acceptsBuiltin),
+// which already covers far more words than the old resident guess list, and
+// the activity plays from that SD bank whenever it is installed. The answers
+// are a sorted subset of the old guess list, so the binary search still holds.
+Bank bankFor(int letters, int /*language*/) {
+  switch (letters) {
+    case 4:
+      return Bank{&data::words4[0][0], int(sizeof(data::words4) / 5), &data::words4[0][0],
+                  int(sizeof(data::words4) / 5)};
+    case 5:
+      return Bank{&data::words5[0][0], int(sizeof(data::words5) / 6), &data::words5[0][0],
+                  int(sizeof(data::words5) / 6)};
+    case 6:
+      return Bank{&data::words6[0][0], int(sizeof(data::words6) / 7), &data::words6[0][0],
+                  int(sizeof(data::words6) / 7)};
+    default:
+      return {nullptr, 0, nullptr, 0};
+  }
+}
+#else
 Bank bankFor(int letters, int language) {
   switch (letters) {
     case 4:
@@ -49,6 +73,7 @@ Bank bankFor(int letters, int language) {
       return {nullptr, 0, nullptr, 0};
   }
 }
+#endif
 }  // namespace
 int wordCount(int letters, int language) { return bankFor(letters, language).count; }
 const char* wordAt(int letters, int index, int language) {

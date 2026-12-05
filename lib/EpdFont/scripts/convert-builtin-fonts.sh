@@ -90,6 +90,27 @@ python fontconvert.py notosans_8_regular 8 \
   ../builtinFonts/source/NotoSansArabic/NotoSansArabic-Regular.ttf \
   --additional-intervals 0x05D0,0x05EA "${ARABIC_INTERVALS[@]}" > ../builtinFonts/notosans_8_regular.h
 
+# English-only device builds (CROSSNEXT_ENGLISH_ONLY) use these UI cuts instead:
+# Latin, Vietnamese, punctuation and symbols, without the Hebrew, Arabic and
+# Cyrillic blocks above. Same names and symbols, so src/main.cpp only switches
+# the include directory. Book text in those scripts still uses SD-card fonts.
+mkdir -p ../builtinFonts/latin
+for size in ${UI_FONT_SIZES[@]}; do
+  for style in ${UI_FONT_STYLES[@]}; do
+    font_name="ubuntu_${size}_$(echo $style | tr '[:upper:]' '[:lower:]')"
+    python fontconvert.py $font_name $size \
+      ../builtinFonts/source/Ubuntu/Ubuntu-${style}.ttf \
+      ../builtinFonts/source/NotoSans/NotoSans-${style}.ttf \
+      ../builtinFonts/source/Ubuntu/Ubuntu-Vietnamese-${style}.ttf \
+      --exclude-intervals 0x0400,0x04FF > ../builtinFonts/latin/${font_name}.h
+    echo "Generated ../builtinFonts/latin/${font_name}.h"
+  done
+done
+
+python fontconvert.py notosans_8_regular 8 \
+  ../builtinFonts/source/NotoSans/NotoSans-Regular.ttf \
+  --exclude-intervals 0x0400,0x04FF > ../builtinFonts/latin/notosans_8_regular.h
+
 echo ""
 echo "Running compression verification..."
 python verify_compression.py ../builtinFonts/

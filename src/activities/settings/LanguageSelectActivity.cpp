@@ -24,7 +24,12 @@ LanguageSelectActivity::LanguageSelectActivity(GfxRenderer& renderer, MappedInpu
 
 void LanguageSelectActivity::onEnter() {
   UiListActivity::onEnter();
+#if CROSSNEXT_ENGLISH_ONLY
+  // No SD language packs in English-only builds: list the built-in language only.
+  catalogFailed = false;
+#else
   catalogFailed = !catalog.scan();
+#endif
   nav.selected = 0;
   for (int index = 0; index < listCount(); ++index) {
     if (isActive(index)) {
