@@ -1,4 +1,5 @@
 #pragma once
+#include "../../util/LunarDate.h"
 #include "../ui/ToyboxScreen.h"
 
 namespace toolsui {
@@ -28,6 +29,8 @@ struct Model {
   bool twelveHour = false;
   bool rotateRight = false;
   bool sunday = false, analog = false, validTime = false, confirm = false, failed = false;
+  const lunar::Personal* personal = nullptr;  // from the card, see ToolsActivity::loadPersonalDays
+  int personalCount = 0;
 };
 struct Work {
   freeink::ui::ButtonProps button;

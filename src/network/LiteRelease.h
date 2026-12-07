@@ -25,19 +25,24 @@ inline constexpr uint8_t kPublicKey[] = {
 };
 inline constexpr size_t kMaxSignature = 72;  // DER, P-256
 
+// major, minor, patch, lite. "2.1.0-lite7" is from before this firmware had its
+// own numbering; "1.0.0" and up came later, so any plain version beats any lite one.
 struct Version {
-  int part[4] = {0, 0, 0, 0};  // major, minor, patch, lite
+  int part[4] = {0, 0, 0, 0};
+  bool plain = false;
 };
 
-// "2.1.0-lite6". Returns how many of the four numbers were read.
-inline int parse(const char* text, Version& out) {
-  return sscanf(text, "%d.%d.%d-lite%d", &out.part[0], &out.part[1], &out.part[2], &out.part[3]);
+inline bool parse(const char* text, Version& out) {
+  int used = 0;
+  if (sscanf(text, "%d.%d.%d%n", &out.part[0], &out.part[1], &out.part[2], &used) != 3) return false;
+  out.plain = text[used] == 0;
+  return out.plain || sscanf(text + used, "-lite%d", &out.part[3]) == 1;
 }
 
-// Only another Lite build is ever an update for a Lite build.
 inline bool newer(const char* latest, const char* current) {
   Version a, b;
-  if (parse(latest, a) != 4 || parse(current, b) < 3) return false;
+  if (!parse(latest, a) || !parse(current, b)) return false;
+  if (a.plain != b.plain) return a.plain;
   for (int i = 0; i < 4; ++i)
     if (a.part[i] != b.part[i]) return a.part[i] > b.part[i];
   return false;

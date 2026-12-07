@@ -1,5 +1,6 @@
 #pragma once
 #include <atomic>
+#include <vector>
 
 #include "../../activities/Activity.h"
 #include "CounterInput.h"
@@ -22,6 +23,7 @@ class ToolsActivity final : public Activity {
   toolsui::Kind kind;
   toolsui::Model model;
   toolsui::Work work;
+  std::vector<lunar::Personal> personal;
   tools::State state;
   toybox::Interactions interactions;
   std::atomic<bool> ready{false};
@@ -34,5 +36,6 @@ class ToolsActivity final : public Activity {
   int originalOrientation = 0;
   void action(freeink::ui::ActionId, int value = 0);
   void updateTime(bool resetMonth);
+  void loadPersonalDays();
   void persist();
 };

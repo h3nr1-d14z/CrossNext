@@ -49,6 +49,16 @@ void control(toybox::Screen& s, Work& w, fui::Rect r, const char* value, fui::Ac
   pixelui::copyCaps(w.label, sizeof(w.label), value);
   dashboard::button(s, r, w.label, action, argument, primary, icon);
 }
+// What a day is called: the user's own days first, then holidays.
+const char* dayName(const Model& m, const lunar::Date& d, const lunar::Date& next, int month, int day) {
+  for (int n = 0; n < m.personalCount; ++n)
+    if (lunar::matches(m.personal[n], d, next.day == 1, month, day)) return m.personal[n].name;
+  return lunar::holiday(d, next.day == 1 && next.month == 1, month, day);
+}
+lunar::Date lunarOf(int dayIndex) {
+  const auto date = readingstats::dateFromDay(dayIndex);
+  return lunar::fromSolar(date.year, date.month, date.day);
+}
 struct CalendarGrid {
   fui::Rect rect;
   int offset, days, rows;
@@ -82,6 +92,7 @@ void calendar(toybox::Screen& s, const Model& m, Work& w, fui::Rect body) {
     caps(s, w, fui::makeRect(x, grid.y, right - x, grid.height / rows), I18N.get(names[(col + (m.sunday ? 6 : 0)) % 7]),
          0);
   }
+  auto moon = lunarOf(first);
   for (int d = 1; d <= days; ++d) {
     const int n = offset + d - 1, col = n % 7, row = 1 + n / 7;
     const int x = grid.x + col * grid.width / 7, y = grid.y + row * grid.height / rows;
@@ -89,9 +100,26 @@ void calendar(toybox::Screen& s, const Model& m, Work& w, fui::Rect body) {
         fui::makeRect(x, y, grid.x + (col + 1) * grid.width / 7 - x, grid.y + (row + 1) * grid.height / rows - y);
     const bool selected = first + d - 1 == m.selected;
     if (selected) s.target().fill(cell, ink);
+    const auto color = selected ? fui::Color::White : fui::Color::Black;
+    // Only a 29th or 30th can be followed by a new month; the rest just count up.
+    auto next = moon;
+    if (moon.day < 29)
+      ++next.day;
+    else
+      next = lunarOf(first + d);
+    const bool roomy = cell.height >= 46;
     std::snprintf(w.label, sizeof(w.label), "%d", d);
-    pixelui::text(s.target(), cell, w.label, 1, selected ? fui::Color::White : fui::Color::Black,
-                  fui::TextAlign::Center);
+    pixelui::text(s.target(), roomy ? fui::makeRect(cell.x, cell.y + 2, cell.width, cell.height * 58 / 100) : cell,
+                  w.label, 1, color, fui::TextAlign::Center);
+    if (roomy) {
+      std::snprintf(w.label, sizeof(w.label), moon.day == 1 ? "%d/%d" : "%d", moon.day, moon.month);
+      const int top = cell.height * 58 / 100;
+      pixelui::text(s.target(), fui::makeRect(cell.x, cell.y + top, cell.width, cell.height - top - 2), w.label, 3,
+                    color, fui::TextAlign::Center);
+    }
+    if (dayName(m, moon, next, m.month, d))
+      s.target().fill(fui::makeRect(cell.right() - 13, cell.y + 6, 7, 7), fui::Paint::solid(color));
+    moon = next;
   }
   for (int col = 1; col < 7; ++col)
     s.target().line({int16_t(grid.x + col * grid.width / 7), grid.y},
@@ -107,15 +135,25 @@ void calendar(toybox::Screen& s, const Model& m, Work& w, fui::Rect body) {
   char date[128];
   std::snprintf(date, sizeof(date), tr(STR_TOOLS_SELECTED_DATE), I18N.get(weekdays[readingstats::weekday(m.selected)]),
                 selected.day, I18N.get(months[selected.month - 1]));
+  const auto selectedMoon = lunarOf(m.selected);
+  char moonText[128], yearName[24];
+  lunar::yearName(selectedMoon.year, yearName, sizeof(yearName));
+  const char* name = dayName(m, selectedMoon, lunarOf(m.selected + 1), selected.month, selected.day);
+  std::snprintf(moonText, sizeof(moonText), "%d/%d%s %s%s%s", selectedMoon.day, selectedMoon.month,
+                selectedMoon.leap ? " nhuận" : "", yearName, name ? " · " : "", name ? name : "");
+  const auto dateLines = [&](fui::Rect r) {
+    text(s, fui::makeRect(r.x, r.y, r.width, r.height / 2), date, 3);
+    text(s, fui::makeRect(r.x, r.y + r.height / 2, r.width, r.height / 2), moonText, r.height >= 56 ? 0 : 3);
+  };
   const int y = grid.bottom() + gap, half = (body.width - gap) / 2;
   if (wide) {
     const int side = body.width * 22 / 100;
     button(s, w, fui::makeRect(body.x, y, side, rotateH), tr(STR_TODAY), Today);
-    text(s, fui::makeRect(body.x + side + gap, y, body.width - 2 * side - 2 * gap, rotateH), date, 0);
+    dateLines(fui::makeRect(body.x + side + gap, y, body.width - 2 * side - 2 * gap, rotateH));
     button(s, w, fui::makeRect(body.right() - side, y, side, rotateH),
            m.sunday ? tr(STR_WEEK_SUNDAY) : tr(STR_WEEK_MONDAY), WeekStart);
   } else {
-    text(s, fui::makeRect(body.x, y, body.width, rotateH), date, 0);
+    dateLines(fui::makeRect(body.x, y, body.width, rotateH));
     button(s, w, fui::makeRect(body.x, y + rotateH + gap, half, rotateH), tr(STR_TODAY), Today);
     button(s, w, fui::makeRect(body.x + half + gap, y + rotateH + gap, half, rotateH),
            m.sunday ? tr(STR_WEEK_SUNDAY) : tr(STR_WEEK_MONDAY), WeekStart);
