@@ -35,6 +35,7 @@ class CrossPointSettings : public PersistableStore<CrossPointSettings> {
     // CrossPlay: the note chosen in Notes, drawn live (apps_local/notes/NotesSleep.h).
     NOTE = 8,
     READING_GOAL = 9,
+    TODAY = 10,  // apps_local/today/Today.h
     SLEEP_SCREEN_MODE_COUNT
   };
   enum SLEEP_SCREEN_COVER_MODE { FIT = 0, CROP = 1, SLEEP_SCREEN_COVER_MODE_COUNT };

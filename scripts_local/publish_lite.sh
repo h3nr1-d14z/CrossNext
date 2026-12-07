@@ -11,11 +11,9 @@ BIN=.pio/build/gh_release_x4pro/firmware.bin
 SLOT=8257536
 NOTES="${1:?usage: publish_lite.sh \"what changed\" [--dry-run]}"
 
-base=$(sed -n '/^\[crossplay\]/,/^\[/s/^version *= *//p' platformio.ini)
-lite=$(sed -n 's/.*crossplay\.version}-\(lite[0-9]*\).*/\1/p' platformio.ini)
-[[ -n "$base" && -n "$lite" ]] || { echo "cannot read the version from platformio.ini"; exit 1; }
-version="$base-$lite"
-grep -aqF "$version" "$BIN" || { echo "$BIN is not $version: build first"; exit 1; }
+version=$(sed -n '/^\[crossplay\]/,/^\[/s/^version *= *//p' platformio.ini)
+[[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "cannot read the version from platformio.ini"; exit 1; }
+grep -aqF "CrossNext-ESP32-$version" "$BIN" || { echo "$BIN is not $version: build first"; exit 1; }
 size=$(wc -c < "$BIN" | tr -d ' ')
 (( size <= SLOT )) || { echo "$size bytes does not fit the $SLOT byte slot"; exit 1; }
 

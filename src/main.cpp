@@ -62,6 +62,7 @@
 #include "apps_local/power/PowerButtonPolicy.h"
 #include "apps_local/power/PowerMenuActivity.h"
 #include "apps_local/powerprobe/PowerProbe.h"
+#include "apps_local/today/Today.h"
 #include "apps_local/ui/RemoteBindingActions.h"
 #include "apps_local/ui/RemoteShortcutChoices.h"
 #include "apps_local/words/DictionaryDefaults.h"
@@ -155,6 +156,10 @@ EpdFontFamily ui12FontFamily(&ui12RegularFont, &ui12BoldFont);
 // Preserve an unattended timer wake across an aborted sleep entry.
 RTC_NOINIT_ATTR uint32_t unattendedWakeMagic;
 constexpr uint32_t UNATTENDED_WAKE_MAGIC = 0x0FF1A3E7;
+// Set while the panel shows the Today screen. A Quick Resume sleep keeps the
+// page that was open, and a timer wake must not paint over it.
+RTC_NOINIT_ATTR uint32_t todayShownMagic;
+constexpr uint32_t TODAY_SHOWN_MAGIC = 0x70DA4A11;
 
 // Definitions for SilentRestart.h. RTC_NOINIT survives ESP.restart() but not power loss.
 RTC_NOINIT_ATTR uint32_t silentRebootMagic;
@@ -610,7 +615,39 @@ CROSSPLAY_SLEEP_NORETURN static void startDeepSleepArmed(const uint64_t timerMic
 #endif
 }
 
-[[maybe_unused]] static uint64_t resleepTimerMicros() { return kTimerWakeMicros; }
+// The Today sleep screen wakes the device to turn its own page at midnight.
+[[maybe_unused]] static uint64_t resleepTimerMicros() {
+  const uint64_t seconds = todayShownMagic == TODAY_SHOWN_MAGIC ? today::secondsToWake() : 0;
+  return seconds ? seconds * 1000000ULL : kTimerWakeMicros;
+}
+
+// Runs with the sleep screen already showing, so nobody waits for it. A press
+// of the power button gives up and lets the device finish going to sleep.
+static void refreshTodayScreen() {
+  if (!today::refreshDue() || powerManager.getBatteryPercentage() < 20) return;
+  if (WiFi.status() != WL_CONNECTED) WIFI_STORE.loadFromFile();  // not read at boot
+  const auto cred = WIFI_STORE.findCredential(WIFI_STORE.getLastConnectedSsid());
+  if (!cred && WiFi.status() != WL_CONNECTED) return;
+  today::noteAttempt();
+  bool released = false;
+  const auto interrupted = [&released] {
+    gpio.update();
+    const bool pressed = gpio.isPressed(HalGPIO::BTN_POWER);
+    if (!pressed) released = true;
+    return pressed && released;
+  };
+  if (WiFi.status() != WL_CONNECTED) {
+    WiFi.mode(WIFI_STA);
+    WiFi.begin(cred->ssid.c_str(), cred->password.c_str());
+    const unsigned long started = millis();
+    while (WiFi.status() != WL_CONNECTED) {
+      if (interrupted() || millis() - started >= 10000) return;
+      delay(50);
+    }
+  }
+  trustedtime::startSync();
+  if (today::refresh(interrupted) && today::draw(renderer)) renderer.displayBuffer(HalDisplay::HALF_REFRESH);
+}
 
 // Plugin-event delivery on the way into deep sleep. sleep.enter is delivered
 // now — over the live connection, or by bringing WiFi up when a plugin
@@ -829,6 +866,12 @@ void enterDeepSleep(bool fromTimeout = false, bool unattended = false, bool powe
   // a WiFi activity would otherwise silentRestart() here and reboot instead.
   deepSleepInProgress = true;
   activityManager.goToSleep(fromTimeout, std::move(preview.screen));
+  const bool showingToday = today::enabled() && !isQuickResumeSleep && !poweringOff;
+  todayShownMagic = showingToday ? TODAY_SHOWN_MAGIC : 0;
+  if (showingToday) {
+    Frontlight.setOn(false);
+    refreshTodayScreen();
+  }
 
   if (isQuickResumeSleep) {
     saveSleepFrameBuffer();
@@ -852,7 +895,7 @@ void enterDeepSleep(bool fromTimeout = false, bool unattended = false, bool powe
   Storage.prepareForDeepSleep();
   LOG_DBG("MAIN", "Entering deep sleep");
 
-  startDeepSleepArmed(kTimerWakeMicros);
+  startDeepSleepArmed(resleepTimerMicros());
 }
 
 void setupDisplayAndFonts(bool seamless = false) {
@@ -1105,10 +1148,11 @@ void setup() {
 #if CROSSPLAY_CAN_ARM_TIMER
     case HalGPIO::WakeupReason::Timer: {
       unattendedWakeMagic = UNATTENDED_WAKE_MAGIC;
+      if (today::wakeDue()) break;  // repaints below, without showing a UI
       LOG_DBG("MAIN", "Timer wake: returning to sleep");
       powerprobe::beforeSleep();
       Storage.prepareForDeepSleep();
-      startDeepSleepArmed(kTimerWakeMicros);
+      startDeepSleepArmed(resleepTimerMicros());
       break;
     }
 #endif

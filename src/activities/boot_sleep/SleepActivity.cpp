@@ -29,6 +29,7 @@
 #include "apps_local/reading/ReadingGoalScreens.h"
 #include "apps_local/reading/ReadingStatsStore.h"
 #include "apps_local/ui/PixelMenuTheme.h"
+#include "apps_local/today/Today.h"
 #include "components/UITheme.h"
 #include "fontIds.h"
 #include "images/Logo120.h"
@@ -656,6 +657,14 @@ void SleepActivity::renderSleepScreen(const bool fromReader, const bool showEnte
     }
     releaseSdFontCachesForDecode(renderer);
     return renderTransparentCustomSleepScreen();
+  }
+
+  // No "entering sleep" popup first: this also runs on a timer wake, over a
+  // frame buffer that holds nothing.
+  if (today::enabled()) {
+    if (!today::draw(renderer)) return renderDefaultSleepScreen();
+    presentFrame(HalDisplay::HALF_REFRESH);
+    return;
   }
 
   if (SETTINGS.sleepReadingGoal &&

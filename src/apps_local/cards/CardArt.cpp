@@ -85,19 +85,20 @@ void drawCardFace(toybox::Screen& screen, const fui::Rect& rect, const uint8_t c
   // Both corners now take the same inset, so they cannot drift apart again,
   // and it is the radius: the index starts where the rounded corner stops
   // curving.
-  target.text(toybox::inkCentred(target, fui::makeRect(rect.x + 9, rect.y + kIndexInset, 40, 28), rankStyle),
+  target.text(toybox::inkCentred(target, fui::makeRect(rect.x + (rect.width < 72 ? 5 : 9), rect.y + kIndexInset, 40, 28), rankStyle),
               c::rankLabel(c::rankOf(card)), rankStyle);
 
   if (fan == Fan::Sideways) {
     // The hand exposes this entire strip even when its cards overlap.
-    drawPip(screen, fui::makeRect(rect.x + 10, rect.y + kIndexInset + 36, 36, 36), card);
-  } else if (rect.width >= 64) {
+    const int pip = rect.width >= 72 ? 36 : 18;  // a narrow card shows a narrower strip
+    drawPip(screen, fui::makeRect(rect.x + (pip == 36 ? 10 : 6), rect.y + kIndexInset + 36, pip, pip), card);
+  } else if (rect.width >= 60) {
     // The opposite corner from the rank, the same inset from both edges it
     // touches.
     constexpr int16_t kPip = 18;
     drawPip(screen,
-            fui::makeRect(static_cast<int16_t>(rect.x + rect.width - kIndexInset - kPip),
-                          static_cast<int16_t>(rect.y + kIndexInset), kPip, kPip),
+            fui::makeRect(static_cast<int16_t>(rect.x + rect.width - (rect.width < 72 ? 5 : kIndexInset) - kPip),
+                          static_cast<int16_t>(rect.y + kIndexInset + (rect.width < 72 ? 4 : 0)), kPip, kPip),
             card);
   }
 

@@ -14,6 +14,7 @@
 #include "../ui/PixelMenuTheme.h"
 #include "../ui/Rotation.h"
 #include "components/SideButtonNavigation.h"
+#include "util/PersonalDays.h"
 namespace fui = freeink::ui;
 namespace {
 std::unique_ptr<Activity> create(GfxRenderer& r, MappedInputManager& i, toolsui::Kind k) {
@@ -52,10 +53,8 @@ void ToolsActivity::onEnter() {
   requestUpdate();
 }
 void ToolsActivity::loadPersonalDays() {
-  constexpr const char* path = "/lich-am.txt";
-  constexpr size_t maxDays = 64;
-  if (!Storage.exists(path)) {
-    Storage.writeFile(path,
+  if (!Storage.exists(personaldays::kPath)) {
+    Storage.writeFile(personaldays::kPath,
                       "# Ngày giỗ, sinh nhật của bạn. Mỗi dòng một ngày, bỏ dấu # ở đầu dòng để dùng.\n"
                       "# Ngày âm lịch:\n"
                       "# 15/3 Giỗ ông nội\n"
@@ -63,15 +62,7 @@ void ToolsActivity::loadPersonalDays() {
                       "# DL 20/5 Sinh nhật mẹ\n");
     return;
   }
-  std::string text;
-  if (!Storage.readFileToString("TOOLS", path, 8192, text)) return;
-  lunar::Personal day;
-  for (size_t at = 0; at < text.size() && personal.size() < maxDays;) {
-    size_t end = text.find('\n', at);
-    if (end == std::string::npos) end = text.size();
-    if (lunar::parsePersonal(text.data() + at, end - at, day)) personal.push_back(day);
-    at = end + 1;
-  }
+  personal = personaldays::load();
   model.personal = personal.data();
   model.personalCount = int(personal.size());
 }

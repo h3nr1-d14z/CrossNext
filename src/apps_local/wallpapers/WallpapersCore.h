@@ -167,7 +167,8 @@ enum SleepScreenMode : uint8_t {
   kSleepTransparentCustom = 7,
   kSleepNote = 8,
   kSleepReadingGoal = 9,
-  kSleepModeCount = 10,
+  kSleepToday = 10,
+  kSleepModeCount = 11,
 };
 
 // True when SleepActivity would draw /sleep.bmp for this combination.

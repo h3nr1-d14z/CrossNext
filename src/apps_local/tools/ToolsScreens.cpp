@@ -11,6 +11,7 @@
 #include "../ui/PixelMenu.h"
 #include "../ui/ToolsDigits.h"
 #include "../ui/ToyboxIcons.h"
+#include "util/PersonalDays.h"
 
 namespace toolsui {
 namespace fui = freeink::ui;
@@ -49,11 +50,8 @@ void control(toybox::Screen& s, Work& w, fui::Rect r, const char* value, fui::Ac
   pixelui::copyCaps(w.label, sizeof(w.label), value);
   dashboard::button(s, r, w.label, action, argument, primary, icon);
 }
-// What a day is called: the user's own days first, then holidays.
 const char* dayName(const Model& m, const lunar::Date& d, const lunar::Date& next, int month, int day) {
-  for (int n = 0; n < m.personalCount; ++n)
-    if (lunar::matches(m.personal[n], d, next.day == 1, month, day)) return m.personal[n].name;
-  return lunar::holiday(d, next.day == 1 && next.month == 1, month, day);
+  return personaldays::nameOf(m.personal, m.personalCount, d, next, month, day);
 }
 lunar::Date lunarOf(int dayIndex) {
   const auto date = readingstats::dateFromDay(dayIndex);

@@ -55,10 +55,7 @@ std::unique_ptr<Activity> SolitaireActivity::create(GfxRenderer& renderer, Mappe
 }
 
 void SolitaireActivity::onEnter() {
-  // Landscape. This is the whole reason the app looks different from the
-  // others: seven columns of cards want a wide screen far more than a page of
-  // text wants a tall one.
-  renderer.setOrientation(GfxRenderer::Orientation::LandscapeCounterClockwise);
+  renderer.setOrientation(GfxRenderer::Orientation::Portrait);
   toybox::ensureFonts(renderer);
 
   loadOptions();
@@ -121,7 +118,10 @@ void SolitaireActivity::settleWin() {
 }
 
 void SolitaireActivity::routePile(const int pile, const int tapY) {
-  const int card = layout.cardAt(game, pile, tapY);
+  int card = layout.cardAt(game, pile, tapY);
+  // A face-down card cannot be picked up: take the run lying on it instead.
+  if (card >= 0 && pile >= solitaire::kFirstTableau)
+    while (card + 1 < game.pile(pile).count && !solitaire::isFaceUp(game.pile(pile).cards[card])) ++card;
 
   // The stock is a button that happens to look like a pile.
   if (pile == solitaire::kStockPile) {
@@ -155,9 +155,13 @@ void SolitaireActivity::routePile(const int pile, const int tapY) {
     return;
   }
 
-  // A second tap on the pile already held puts it down again.
+  // Another card in the same column moves the pick there; the same card again
+  // puts it down.
   if (pile == selectedPile) {
-    selectedPile = -1;
+    if (card >= 0 && card != selectedCard && game.runLength(pile, card) > 0)
+      selectedCard = card;
+    else
+      selectedPile = -1;
     requestUpdate();
     return;
   }

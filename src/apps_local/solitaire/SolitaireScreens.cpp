@@ -105,8 +105,14 @@ void buildBoard(toybox::Screen& s, const BoardModel& m, Layout& l) {
   std::snprintf(label, sizeof(label), "%s", g.drawThree() ? tr(STR_CARDS_DRAW_3) : tr(STR_CARDS_DRAW_1));
   dashboard::text(s, fui::makeRect(b.x + b.width / 2, strip.y, b.width / 2, strip.height), label, 0,
                   fui::TextAlign::Right);
-  const int pitch = b.width / 7, cw = std::min(94, pitch - 12), ch = cw * 4 / 3;
-  const int top = strip.bottom() + 16, tableau = top + ch + 24;
+  // Upright, the columns get about 500px to fan in. Sideways they had 100, so
+  // a long column showed 5px of each card.
+  const auto safe = s.device().safeRect();
+  const int pitch = (safe.width - 8) / 7, cw = pitch - 3, ch = cw * 11 / 8, left = safe.x + 5;
+  const int top = strip.bottom() + 12, tableau = top + ch + 18;
+  const bool finish = g.canAutoFinish();
+  const int boardBottom = safe.bottom() - (finish ? 76 : 8);
+  constexpr int kUpStep = 42, kDownStep = 12;
   l.cardWidth = cw;
   l.cardHeight = ch;
   l.hasSelection = false;
@@ -116,7 +122,7 @@ void buildBoard(toybox::Screen& s, const BoardModel& m, Layout& l) {
       static constexpr int visual[] = {0, 1, 3, 2};
       col = 3 + visual[int(foundationSuit(g, p))];
     }
-    const auto r = fui::makeRect(b.x + col * pitch + 2, p < kFirstTableau ? top : tableau, cw, ch);
+    const auto r = fui::makeRect(left + col * pitch, p < kFirstTableau ? top : tableau, cw, ch);
     l.x[p] = r.x;
     l.y[p] = r.y;
     const auto& pile = g.pile(p);
@@ -151,13 +157,13 @@ void buildBoard(toybox::Screen& s, const BoardModel& m, Layout& l) {
         continue;
       }
     } else {
-      const int room = std::max(0, b.bottom() - tableau - ch), colIndex = p - kFirstTableau;
+      const int room = std::max(0, boardBottom - tableau - ch), colIndex = p - kFirstTableau;
       int nominal = 0;
-      for (int n = 0; n + 1 < pile.count; ++n) nominal += isFaceUp(pile.cards[n]) ? 28 : 14;
+      for (int n = 0; n + 1 < pile.count; ++n) nominal += isFaceUp(pile.cards[n]) ? kUpStep : kDownStep;
       int offset = 0, wanted = 0;
       for (int n = 0; n < pile.count; ++n) {
         l.cardOffset[colIndex][n] = offset;
-        wanted += isFaceUp(pile.cards[n]) ? 28 : 14;
+        wanted += isFaceUp(pile.cards[n]) ? kUpStep : kDownStep;
         offset = nominal > room ? wanted * room / std::max(1, nominal) : wanted;
       }
       for (int n = 0; n < pile.count; ++n) {
@@ -188,11 +194,10 @@ void buildBoard(toybox::Screen& s, const BoardModel& m, Layout& l) {
       s.frame().hit(hit, ActionPile, p);
   }
   if (l.hasSelection) {
-    t.stroke(l.selection.inset({-4, -4, -4, -4}), dashboard::ink, 2, 8);
-    t.stroke(l.selection, dashboard::ink, 3, 6);
+    t.stroke(l.selection.inset({-2, -2, -2, -2}), dashboard::ink, 6, 8);
   }
-  if (g.canAutoFinish())
-    dashboard::button(s, fui::makeRect(b.x + 2 * pitch, top + 38, pitch - 8, 48), tr(STR_UI_FINISH_2D355F),
+  if (finish)
+    dashboard::button(s, fui::makeRect(b.x, safe.bottom() - 64, b.width, 56), tr(STR_UI_FINISH_2D355F),
                       ActionButton, ButtonFinish);
 }
 void buildMenu(toybox::Screen& s, const MenuModel& m) {

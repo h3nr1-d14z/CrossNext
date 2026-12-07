@@ -38,6 +38,7 @@ void forEachBaseSetting(SettingVisitor visit, void* context) {
     sleepScreenValues[CrossPointSettings::TRANSPARENT_CUSTOM] = StrId::STR_TRANSPARENT;
     sleepScreenValues[CrossPointSettings::READING_GOAL] = StrId::STR_GOAL_WALLPAPER;
     sleepScreenValues[CrossPointSettings::NOTE] = StrId::STR_SLEEP_NOTE;
+    sleepScreenValues[CrossPointSettings::TODAY] = StrId::STR_TODAY;
     return sleepScreenValues;
   }();
 
