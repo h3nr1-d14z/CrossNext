@@ -85,6 +85,9 @@ constexpr HomeButtonAction sideHomeAction(SideButtonAction action) {
 }
 
 constexpr bool selectableSideAction(SideButtonAction action) {
+#if CROSSNEXT_LITE
+  if (action == SideButtonAction::Sync) return false;
+#endif
   return action < SideButtonAction::Count && action != SideButtonAction::Dictionary &&
          action != SideButtonAction::SaveClipping && action != SideButtonAction::Footnotes;
 }

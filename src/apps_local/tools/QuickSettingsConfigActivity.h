@@ -7,7 +7,7 @@ class QuickSettingsConfigActivity final : public UiListActivity {
       : UiListActivity("QuickSettingsConfig", renderer, input) {}
 
  protected:
-  int listCount() const override { return slot < 0 ? 4 : int(quickui::Shortcut::Count); }
+  int listCount() const override { return slot < 0 ? 4 : quickui::kChoices; }
   const char* headerTitle() const override { return tr(STR_QUICK_CUSTOMISE); }
   void buildScreen(UiScreen&) override;
   void drawChrome() override;

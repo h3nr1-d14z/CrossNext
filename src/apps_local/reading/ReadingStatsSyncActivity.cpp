@@ -123,6 +123,7 @@ void ReadingStatsSyncActivity::start() {
     requestUpdate();
     return;
   }
+#if !CROSSNEXT_LITE
   client.close();
   importer.reset();
   uploader.reset();
@@ -167,8 +168,10 @@ void ReadingStatsSyncActivity::start() {
     } else
       beginDownload();
   });
+#endif
 }
 void ReadingStatsSyncActivity::beginDownload() {
+#if !CROSSNEXT_LITE
   uploader = makeUniqueNoThrow<readingstats::cloud::Uploader>();
   if (!uploader) {
     LOG_ERR("STATS-SYNC", "OOM: upload workspace");
@@ -185,6 +188,7 @@ void ReadingStatsSyncActivity::beginDownload() {
   books = 0;
   ready = false;
   requestUpdate();
+#endif
 }
 bool ReadingStatsSyncActivity::cancelRequest(void* context) {
   auto& self = *static_cast<ReadingStatsSyncActivity*>(context);
@@ -212,6 +216,7 @@ void ReadingStatsSyncActivity::action(fui::ActionId selected) {
       return;
     case readingui::ImportSetup: {
       if (result == Result::Busy) return;
+#if !CROSSNEXT_LITE
       auto settings = makeUniqueNoThrow<KOReaderSettingsActivity>(renderer, mappedInput);
       if (!settings) {
         LOG_ERR("STATS-SYNC", "OOM: account settings");
@@ -223,6 +228,7 @@ void ReadingStatsSyncActivity::action(fui::ActionId selected) {
         ready = false;
         requestUpdate();
       });
+#endif
       return;
     }
     default:
@@ -264,6 +270,7 @@ void ReadingStatsSyncActivity::loop() {
     }
     return;
   }
+#if !CROSSNEXT_LITE
   if (result == Result::Busy && !waitingWifi) {
     if (!ready) requestUpdateAndWait();
     if (cancelFlag) {
@@ -349,6 +356,7 @@ void ReadingStatsSyncActivity::loop() {
     }
     return;
   }
+#endif
   if (mappedInput.wasReleased(MappedInputManager::Button::Confirm)) {
     action(result == Result::Success ? readingui::ImportDone : readingui::ImportStart);
     return;

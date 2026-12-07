@@ -1170,6 +1170,7 @@ void ReadingStatsActivity::importHistory() {
   requestUpdate();
 }
 void ReadingStatsActivity::syncHistory() {
+#if !CROSSNEXT_LITE
   if (*initialBook || !readingstats::cloud::Client::configured()) return;
   auto next = makeUniqueNoThrow<ReadingStatsSyncActivity>(renderer, mappedInput);
   if (!next) {
@@ -1191,6 +1192,7 @@ void ReadingStatsActivity::syncHistory() {
       activityManager.goHome(HomeMenuItem::READING_STATS);
     }
   });
+#endif
 }
 void ReadingStatsActivity::loadCloud() {
   const bool crossink =

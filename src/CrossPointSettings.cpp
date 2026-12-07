@@ -183,6 +183,9 @@ void CrossPointSettings::toJson(JsonDocument& doc) const {
 
 bool CrossPointSettings::fromJson(JsonVariantConst doc) {
   bleturner::readJson(ble, doc);
+#if CROSSNEXT_LITE
+  ble.enabled = 0;  // No radio in this build: do not keep trying to start one.
+#endif
   CrossPointSettings& s = *this;
   bool needsResave = false;
   pluginHubPromptHidden = doc["pluginHubPromptHidden"] | uint8_t(0);
@@ -236,7 +239,7 @@ bool CrossPointSettings::fromJson(JsonVariantConst doc) {
     for (int n = 0; n < quickui::kSlots; ++n) {
       const auto value = doc["quickActions"][n];
       uint8_t action = value.is<uint8_t>() ? value.as<uint8_t>() : uint8_t(quickui::Shortcut::Count);
-      if (action >= uint8_t(quickui::Shortcut::Count) || (used & (1u << action))) {
+      if (action >= quickui::kChoices || (used & (1u << action))) {
         needsResave = true;
         action = 0;
         while (used & (1u << action)) ++action;

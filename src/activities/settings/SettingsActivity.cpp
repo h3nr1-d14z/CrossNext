@@ -286,7 +286,7 @@ void SettingsActivity::rebuildSettingsLists() {
                             SettingInfo::Action(StrId::STR_HOME_BUTTON, SettingAction::HomeButton));
   }
   systemSettings.push_back(SettingInfo::Action(StrId::STR_WIFI_NETWORKS, SettingAction::Network));
-#if FREEINK_CAP_BLE_HID_HOST || defined(SIMULATOR)
+#if !CROSSNEXT_LITE && (FREEINK_CAP_BLE_HID_HOST || defined(SIMULATOR))
   systemSettings.push_back(SettingInfo::Action(StrId::STR_BT_PAGE_TURNER, SettingAction::Bluetooth));
 #endif
   // Clock configuration only exists where the RTC probe found hardware; on
@@ -294,8 +294,8 @@ void SettingsActivity::rebuildSettingsLists() {
   if (halClock.isAvailable()) {
     systemSettings.push_back(SettingInfo::Action(StrId::STR_CLOCK, SettingAction::ClockSettings));
   }
-  systemSettings.push_back(SettingInfo::Action(StrId::STR_KOREADER_SYNC, SettingAction::KOReaderSync));
 #if !CROSSNEXT_LITE
+  systemSettings.push_back(SettingInfo::Action(StrId::STR_KOREADER_SYNC, SettingAction::KOReaderSync));
   systemSettings.push_back(SettingInfo::Action(StrId::STR_BOOKORBIT, SettingAction::BookOrbit));
 #endif
   systemSettings.push_back(SettingInfo::Action(StrId::STR_OPDS_SERVERS, SettingAction::OPDSBrowser));
@@ -796,7 +796,9 @@ void SettingsActivity::toggleCurrentSetting() {
         }
         break;
       case SettingAction::KOReaderSync:
+#if !CROSSNEXT_LITE
         startActivityForResult(std::make_unique<KOReaderSettingsActivity>(renderer, mappedInput), resultHandler);
+#endif
         break;
       case SettingAction::BookOrbit:
 #if !CROSSNEXT_LITE
@@ -810,12 +812,14 @@ void SettingsActivity::toggleCurrentSetting() {
         startActivityForResult(std::make_unique<OpdsServerListActivity>(renderer, mappedInput), resultHandler);
         break;
       case SettingAction::Bluetooth: {
+#if !CROSSNEXT_LITE
         auto activity = makeUniqueNoThrow<BleSettingsActivity>(renderer, mappedInput);
         if (!activity) {
           LOG_ERR("SETTINGS", "OOM: Bluetooth settings");
           break;
         }
         startActivityForResult(std::move(activity), resultHandler);
+#endif
         break;
       }
       case SettingAction::Network: {

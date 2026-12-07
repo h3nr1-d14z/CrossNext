@@ -339,6 +339,7 @@ void FrontlightPanelActivity::syncBluetoothState(const bluetoothui::State state)
 }
 
 void FrontlightPanelActivity::openBluetoothSettings() {
+#if !CROSSNEXT_LITE
   persistLightSettings();
   auto next = makeUniqueNoThrow<BleSettingsActivity>(renderer, mappedInput);
   if (!next) {
@@ -346,6 +347,7 @@ void FrontlightPanelActivity::openBluetoothSettings() {
     return;
   }
   startActivityForResult(std::move(next), [this](const ActivityResult&) { close(); });
+#endif
 }
 
 void FrontlightPanelActivity::openWifiSettings() {

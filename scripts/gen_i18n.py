@@ -267,6 +267,7 @@ _GENERATED_FILENAMES: Set[str] = {"I18nKeys.h", "I18nStrings.h", "I18nStrings.cp
 def find_used_string_keys(
     src_dirs: List[str],
     skip_filenames: Optional[Set[str]] = None,
+    skip_dirs: Optional[List[str]] = None,
 ) -> Set[str]:
     """
     Scan C/C++ source files under *src_dirs* for STR_* identifiers.
@@ -280,6 +281,7 @@ def find_used_string_keys(
         skip_filenames = _GENERATED_FILENAMES
 
     used: Set[str] = set()
+    skipped = {Path(d) for d in skip_dirs or []}
 
     for src_dir in src_dirs:
         p = Path(src_dir)
@@ -288,7 +290,7 @@ def find_used_string_keys(
         for f in p.rglob("*"):
             if f.suffix not in {".cpp", ".h", ".c"}:
                 continue
-            if f.name in skip_filenames:
+            if f.name in skip_filenames or f in skipped or skipped.intersection(f.parents):
                 continue
             try:
                 text = f.read_text(encoding="utf-8", errors="replace")
@@ -921,6 +923,7 @@ def main(
     strip_unused: bool = False,
     verbose: bool = False,
     builtin_langs: Optional[str] = None,
+    dropped_dirs: Optional[List[str]] = None,
 ) -> None:
     # Default paths (relative to project root)
     default_translations_dir = "lib/I18n/translations"
@@ -1019,6 +1022,18 @@ def main(
             }
             inherited_sets = [s - unused_set for s in inherited_sets]
             print(f"  Stripping {len(unused_set)} unused string(s) from output.")
+
+        # Apps left out of the firmware still compile, so their keys must exist,
+        # but nothing linked can show the text: keep the ID, drop the words.
+        if dropped_dirs:
+            missing_dirs = [d for d in dropped_dirs if not os.path.exists(d)]
+            if missing_dirs:
+                raise ValueError(f"custom_i18n_dropped_dirs not found: {', '.join(missing_dirs)}")
+            live = find_used_string_keys(scan_dirs, skip_dirs=dropped_dirs)
+            blank = [k for k in string_keys if k not in live]
+            for k in blank:
+                translations[k] = [""] * len(translations[k])
+            print(f"  Blanked {len(blank)} string(s) used only by apps left out of this build.")
 
         out = Path(output_dir)
         generate_keys_header(
@@ -1119,4 +1134,5 @@ else:
         main(
             strip_unused=True,
             builtin_langs=env.GetProjectOption("custom_i18n_builtin_langs", "all"),
+            dropped_dirs=env.GetProjectOption("custom_i18n_dropped_dirs", "").split(),
         )

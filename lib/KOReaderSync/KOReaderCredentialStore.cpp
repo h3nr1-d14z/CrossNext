@@ -52,7 +52,7 @@ bool KOReaderCredentialStore::fromJson(JsonVariantConst doc) {
   // out from under the user. Fresh setups get the new default.
   const uint8_t cfgVersion = doc["cfgVersion"] | (uint8_t)1;
   if (cfgVersion < 2) {
-    if (getServerUrl().empty() && hasCredentials()) {
+    if (getServerUrl().empty() && !username.empty() && !password.empty()) {
       LOG_DBG("KRS", "Pre-v2 config used the old default server; pinning %s", LEGACY_DEFAULT_SERVER_URL);
       setServerUrl(LEGACY_DEFAULT_SERVER_URL);
     }
@@ -126,8 +126,6 @@ std::string KOReaderCredentialStore::getMd5Password() const {
 
   return md5.toString().c_str();
 }
-
-bool KOReaderCredentialStore::hasCredentials() const { return !username.empty() && !password.empty(); }
 
 void KOReaderCredentialStore::clearCredentials() {
   username.clear();

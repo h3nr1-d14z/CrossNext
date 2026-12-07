@@ -88,7 +88,9 @@ constexpr shelf::Item kApps[] = {
 #endif
     {"TO DO LIST", &appicons::TodoList40, &NotesActivity::createTodo},
     {"NOTES", &appicons::Notes40, &NotesActivity::create},
+#if !CROSSNEXT_LITE
     {"POMODORO", &appicons::Pomodoro40, &PomodoroActivity::create},
+#endif
     {"WALLPAPERS", &appicons::Wallpapers40, &WallpapersActivity::create},
     {"QUOTES", &appicons::Quotes40, &QuotesActivity::create},
 #if !CROSSNEXT_LITE
@@ -98,7 +100,9 @@ constexpr shelf::Item kApps[] = {
     {"CALENDAR", &appicons::Calendar40, &ToolsActivity::calendar},
     {"CLOCK", &appicons::Clock40, &ToolsActivity::clock},
     {"COUNTER", &appicons::Counter40, &ToolsActivity::counter},
+#if !CROSSNEXT_LITE
     {"FOCUS", &appicons::Focus40, &FocusActivity::create},
+#endif
     {"CALCULATOR", &appicons::Calculator40, &CalculatorActivity::create},
 };
 
@@ -502,8 +506,13 @@ bool openItem(const int folder, const int item, GfxRenderer& renderer, MappedInp
   saveIfChanged(folder, item);
   setOpenTitle(parent.items[item].title, origin);
   const auto create = parent.items[item].create;
+#if CROSSNEXT_LITE
+  (void)waking;
+  auto activity = create(renderer, mappedInput);
+#else
   auto activity = waking && create == FocusActivity::create ? FocusActivity::createForWake(renderer, mappedInput)
                                                             : create(renderer, mappedInput);
+#endif
   if (activity)
     activity->setInterfaceFontSection(folder == 0 ? menufont::Section::Games : menufont::Section::Apps,
                                       menufont::itemFor(parent.items[item].title));

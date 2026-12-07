@@ -1448,6 +1448,10 @@ unsigned long EpubReaderActivity::confirmLongPressThreshold() const {
 }
 
 bool EpubReaderActivity::launchKOReaderSync(bool bookOrbit) {
+#if CROSSNEXT_LITE
+  (void)bookOrbit;
+  return false;
+#else
   if (!(bookOrbit ? bookorbit::Store::get().authenticated() : KOREADER_STORE.hasCredentials())) return false;
 
   RenderLock renderLock;
@@ -1499,6 +1503,7 @@ bool EpubReaderActivity::launchKOReaderSync(bool bookOrbit) {
   epub.reset();
   activityManager.replaceActivity(std::move(sync));
   return true;
+#endif
 }
 
 void EpubReaderActivity::applyInitialOrientation() {
