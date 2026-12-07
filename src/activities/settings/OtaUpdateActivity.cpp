@@ -231,6 +231,7 @@ void OtaUpdateActivity::runUpdateInstall() {
       RenderLock lock(*this);
       failedDetail = res == OtaUpdater::WRONG_DEVICE_ERROR ? tr(STR_FIRMWARE_WRONG_DEVICE)
                      : res == OtaUpdater::TOO_LARGE_ERROR  ? tr(STR_FIRMWARE_TOO_LARGE)
+                     : res == OtaUpdater::SIGNATURE_ERROR  ? tr(STR_FIRMWARE_BAD_SIGNATURE)
                                                            : nullptr;
       state = FAILED;
     }

@@ -23,6 +23,7 @@ class OtaUpdater {
     OOM_ERROR,
     WRONG_DEVICE_ERROR,
     TOO_LARGE_ERROR,
+    SIGNATURE_ERROR,
   };
 
   size_t getOtaSize() const { return otaSize; }

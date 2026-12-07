@@ -18,6 +18,9 @@
 #include "FirmwareBoardTag.h"
 #include "FirmwareFlasher.h"
 #include "ReleaseSources.h"
+#if CROSSNEXT_LITE
+#include "LiteRelease.h"
+#endif
 
 OtaUpdater::OtaUpdaterError OtaUpdater::checkForUpdate() {
   updateAvailable = false;
@@ -107,6 +110,9 @@ bool OtaUpdater::isUpdateNewer() const {
     return false;
   }
 
+#if CROSSNEXT_LITE
+  return lite_release::newer(latestVersion.c_str(), CROSSPOINT_VERSION);
+#else
   int currentMajor = 0, currentMinor = 0, currentPatch = 0;
   int latestMajor = 0, latestMinor = 0, latestPatch = 0;
 
@@ -147,6 +153,7 @@ bool OtaUpdater::isUpdateNewer() const {
   }
 
   return false;
+#endif
 }
 
 const std::string& OtaUpdater::getLatestVersion() const { return latestVersion; }
@@ -179,6 +186,23 @@ OtaUpdater::OtaUpdaterError OtaUpdater::installUpdate(ProgressCallback onProgres
             static_cast<size_t>(updatePartition->size), updatePartition->label);
     return TOO_LARGE_ERROR;
   }
+
+#if CROSSNEXT_LITE
+  // Fetched before the slot is erased: no signature, no install.
+  uint8_t signature[lite_release::kMaxSignature];
+  size_t signatureLen = 0;
+  const bool signatureOk = HttpDownloader::fetchUrl(otaUrl + ".sig", [&](const uint8_t* data, size_t len) {
+    if (len > sizeof(signature) - signatureLen) return false;
+    std::memcpy(signature + signatureLen, data, len);
+    signatureLen += len;
+    return true;
+  });
+  if (!signatureOk) {
+    LOG_ERR("OTA", "Signature download failed");
+    return HTTP_ERROR;
+  }
+  lite_release::Verifier verifier(latestVersion.c_str());
+#endif
 
   esp_ota_handle_t otaHandle = 0;
   esp_err_t esp_err = esp_ota_begin(updatePartition, OTA_SIZE_UNKNOWN, &otaHandle);
@@ -228,6 +252,9 @@ OtaUpdater::OtaUpdaterError OtaUpdater::installUpdate(ProgressCallback onProgres
       flashOk = false;
       return false;  // abort the transfer
     }
+#if CROSSNEXT_LITE
+    verifier.feed(data, len);
+#endif
     processedSize += len;
     // Fire the callback only on whole-percent change. Per-chunk updates wake the
     // render task, whose framebuffer work contends with TLS on the internal arena,
@@ -253,6 +280,14 @@ OtaUpdater::OtaUpdaterError OtaUpdater::installUpdate(ProgressCallback onProgres
     esp_ota_abort(otaHandle);
     return flashOk ? HTTP_ERROR : INTERNAL_UPDATE_ERROR;
   }
+
+#if CROSSNEXT_LITE
+  if (!verifier.matches(signature, signatureLen)) {
+    LOG_ERR("OTA", "Signature does not match; keeping the current firmware");
+    esp_ota_abort(otaHandle);
+    return SIGNATURE_ERROR;
+  }
+#endif
 
   esp_err = esp_ota_end(otaHandle);  // verifies the written image
   if (esp_err != ESP_OK) {

@@ -1,0 +1,40 @@
+#!/bin/bash
+# Signs the built Lite firmware and publishes it for the reader's
+# Settings > Device > Check for Updates.
+# Usage: pio run -e gh_release_x4pro && scripts_local/publish_lite.sh "what changed"
+#        add --dry-run as the second argument to sign and check only.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+REPO=h3nr1-d14z/CrossNext
+KEY="${CROSSNEXT_OTA_KEY:-$HOME/x4pro-firmware/ota-signing/ota-key.pem}"
+BIN=.pio/build/gh_release_x4pro/firmware.bin
+SLOT=8257536
+NOTES="${1:?usage: publish_lite.sh \"what changed\" [--dry-run]}"
+
+base=$(sed -n '/^\[crossplay\]/,/^\[/s/^version *= *//p' platformio.ini)
+lite=$(sed -n 's/.*crossplay\.version}-\(lite[0-9]*\).*/\1/p' platformio.ini)
+[[ -n "$base" && -n "$lite" ]] || { echo "cannot read the version from platformio.ini"; exit 1; }
+version="$base-$lite"
+grep -aqF "$version" "$BIN" || { echo "$BIN is not $version: build first"; exit 1; }
+size=$(wc -c < "$BIN" | tr -d ' ')
+(( size <= SLOT )) || { echo "$size bytes does not fit the $SLOT byte slot"; exit 1; }
+
+out=$(mktemp -d)
+trap 'rm -rf "$out"' EXIT
+asset="$out/CrossNext-X4PRO-OTA.bin"
+cp "$BIN" "$asset"
+{ printf '%s\n' "$version"; cat "$asset"; } > "$out/signed"
+openssl dgst -sha256 -sign "$KEY" -out "$asset.sig" "$out/signed"
+# Check against the key the firmware carries, not the one next to the private key.
+python3 - "$out/pub.der" <<'PY'
+import re, sys
+text = open("src/network/LiteRelease.h").read()
+body = text[text.index("kPublicKey[] = {"):]
+open(sys.argv[1], "wb").write(bytes(int(x, 16) for x in re.findall(r"0x([0-9a-f]{2}),", body[:body.index("};")])))
+PY
+openssl pkey -pubin -inform DER -in "$out/pub.der" -out "$out/pub.pem"
+openssl dgst -sha256 -verify "$out/pub.pem" -signature "$asset.sig" "$out/signed"
+echo "$version: $size bytes"
+[[ "${2:-}" == "--dry-run" ]] && exit 0
+
+gh release create "v$version" "$asset" "$asset.sig" --repo "$REPO" --title "$version" --notes "$NOTES" --latest
