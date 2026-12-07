@@ -4,8 +4,8 @@
 
 class GfxRenderer;
 
-// The "Today" sleep screen: date and lunar date, Hanoi weather, the book being
-// read and what is left to do. It repaints itself at midnight and fetches fresh
+// The "Today" sleep screen, a tear-off calendar page: date and lunar date,
+// Hanoi weather and what is left to do. It repaints itself at midnight and fetches fresh
 // weather at six, so the panel never shows yesterday in the morning.
 namespace today {
 bool enabled();
@@ -16,9 +16,12 @@ bool draw(GfxRenderer& renderer);
 
 // The weather is old enough to fetch, and the last try was not just now.
 bool refreshDue();
-// Call before trying to join Wi-Fi, so a place without it is not retried on
-// every sleep.
-void noteAttempt();
+// Why there is no weather yet. Shown in its place.
+enum class Issue : uint8_t { None, NoNetwork, NotJoined, NotLoaded, LowBattery, Stopped };
+// `attempted` holds off the next try, so a place without Wi-Fi is not retried
+// on every sleep.
+void note(Issue issue, bool attempted);
+bool weatherMissing();
 // Needs a connection. True when there is something new to draw.
 bool refresh(const std::function<bool()>& shouldAbort);
 

@@ -29,6 +29,9 @@ device.
 are drawn from it. Full text at `src/apps_local/solitaire/art/OFL.txt`, with the
 derivation documented in `src/apps_local/solitaire/art/README.md`.
 
+**Be Vietnam Pro**, SIL Open Font License 1.1. The Today sleep screen is set in it.
+Full text at `licenses/BeVietnamPro/OFL.txt`.
+
 **"celtic" chess pieces**, MIT, Copyright (c) Maurizio Monge, from
 [maurimo/chess-art](https://github.com/maurimo/chess-art). Chess's board art is
 rasterised from them into `src/apps_local/chess/ChessPieces.h` at authoring

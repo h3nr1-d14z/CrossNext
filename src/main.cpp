@@ -621,32 +621,58 @@ CROSSPLAY_SLEEP_NORETURN static void startDeepSleepArmed(const uint64_t timerMic
   return seconds ? seconds * 1000000ULL : kTimerWakeMicros;
 }
 
-// Runs with the sleep screen already showing, so nobody waits for it. A press
-// of the power button gives up and lets the device finish going to sleep.
-static void refreshTodayScreen() {
-  if (!today::refreshDue() || powerManager.getBatteryPercentage() < 20) return;
-  if (WiFi.status() != WL_CONNECTED) WIFI_STORE.loadFromFile();  // not read at boot
-  const auto cred = WIFI_STORE.findCredential(WIFI_STORE.getLastConnectedSsid());
-  if (!cred && WiFi.status() != WL_CONNECTED) return;
-  today::noteAttempt();
-  bool released = false;
-  const auto interrupted = [&released] {
+// Joins the last network and fetches, or says what stopped it.
+static today::Issue fetchToday() {
+  using today::Issue;
+  if (powerManager.getBatteryPercentage() < 20) return Issue::LowBattery;
+  // The button that started this sleep may still be held, or bounce.
+  unsigned long releasedAt = 0;
+  const auto interrupted = [&releasedAt] {
     gpio.update();
-    const bool pressed = gpio.isPressed(HalGPIO::BTN_POWER);
-    if (!pressed) released = true;
-    return pressed && released;
+    if (gpio.isPressed(HalGPIO::BTN_POWER)) {
+      if (releasedAt && millis() - releasedAt > 500) return true;
+      releasedAt = 0;
+    } else if (!releasedAt) {
+      releasedAt = millis();
+    }
+    return false;
   };
   if (WiFi.status() != WL_CONNECTED) {
+    WIFI_STORE.loadFromFile();  // not read at boot
+    const auto cred = WIFI_STORE.findCredential(WIFI_STORE.getLastConnectedSsid());
+    if (!cred) return Issue::NoNetwork;
+    // As the Wi-Fi screen does it: no stale auto-connect, strongest access point.
+    WiFi.persistent(false);
     WiFi.mode(WIFI_STA);
-    WiFi.begin(cred->ssid.c_str(), cred->password.c_str());
+    WiFi.disconnect(true, true);
+    delay(100);
+    WiFi.setScanMethod(WIFI_ALL_CHANNEL_SCAN);
+    WiFi.setSortMethod(WIFI_CONNECT_AP_BY_SIGNAL);
+    WiFi.begin(cred->ssid.c_str(), cred->password.empty() ? nullptr : cred->password.c_str());
     const unsigned long started = millis();
     while (WiFi.status() != WL_CONNECTED) {
-      if (interrupted() || millis() - started >= 10000) return;
+      if (interrupted()) return Issue::Stopped;
+      if (millis() - started >= 20000) return Issue::NotJoined;
       delay(50);
     }
   }
   trustedtime::startSync();
-  if (today::refresh(interrupted) && today::draw(renderer)) renderer.displayBuffer(HalDisplay::HALF_REFRESH);
+  for (int attempt = 0; attempt < 2; ++attempt) {
+    if (today::refresh(interrupted)) return Issue::None;
+    if (interrupted()) return Issue::Stopped;
+  }
+  return Issue::NotLoaded;
+}
+
+// Runs with the sleep screen already showing, so nobody waits for it. A press
+// of the power button gives up and lets the device finish going to sleep.
+static void refreshTodayScreen() {
+  if (!today::refreshDue()) return;
+  const auto issue = fetchToday();
+  using today::Issue;
+  today::note(issue, issue == Issue::NotJoined || issue == Issue::NotLoaded);
+  if (issue != Issue::None && !today::weatherMissing()) return;
+  if (today::draw(renderer)) renderer.displayBuffer(HalDisplay::HALF_REFRESH);
 }
 
 // Plugin-event delivery on the way into deep sleep. sleep.enter is delivered
