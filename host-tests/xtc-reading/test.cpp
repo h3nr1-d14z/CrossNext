@@ -5,6 +5,7 @@
 #include <limits>
 
 #include "../../src/activities/reader/ReaderSession.h"
+#include "../../src/activities/reader/XtcPageView.h"
 #include "../../src/apps_local/reading/ReadingStatsStore.h"
 
 namespace {
@@ -81,9 +82,45 @@ void readAndRecord(bool gray, uint64_t metadataOffset) {
   CHECK(book.seconds == 10 && book.pages == 2 && book.sessions == 1 && book.progressBp == 7500);
   CHECK(!std::strcmp(book.title, "Reading test") && !std::strcmp(book.author, "Test author"));
 }
+
+// The byte copy must equal drawing every pixel through the portrait rotation.
+void directCopyMatchesPixels() {
+  constexpr int stride = 100, rows = 480;
+  uint32_t seed = 1;
+  const int cases[][4] = {{474, 788, 3, 9}, {480, 800, 0, 0}, {473, 785, 4, 11}, {1, 1, 479, 799}, {17, 13, 5, 7},
+                          {24, 16, 0, 784}, {9, 8, 471, 3}};
+  for (const auto& [width, height, left, top] : cases) {
+    std::vector<uint8_t> data(size_t(width) * ((height + 7) / 8) * 2);
+    for (auto& byte : data) byte = uint8_t((seed = seed * 1664525u + 1013904223u) >> 24);
+    for (auto pass : {xtcview::GrayPass::Base, xtcview::GrayPass::Lsb, xtcview::GrayPass::Msb}) {
+      const bool base = pass == xtcview::GrayPass::Base;
+      std::vector<uint8_t> expected(stride * rows, base ? 0xFF : 0), actual = expected;
+      for (int y = 0; y < height; ++y)
+        for (int x = 0; x < width; ++x) {
+          const int value = xtcview::pixel(data.data(), width, height, 2, x, y);
+          if (base ? value < 1 : pass == xtcview::GrayPass::Lsb ? value != 1 : value != 1 && value != 2) continue;
+          const int px = top + y, py = rows - 1 - (left + x);
+          const uint8_t bit = 0x80 >> (px % 8);
+          if (base)
+            expected[py * stride + px / 8] &= ~bit;
+          else
+            expected[py * stride + px / 8] |= bit;
+        }
+      CHECK(xtcview::blitGrayPortrait(data.data(), width, height, left, top, actual.data(), stride, rows, pass));
+      CHECK(actual == expected);
+    }
+  }
+  uint8_t data[2]{0xFF, 0xFF};
+  std::vector<uint8_t> frame(stride * rows, 0xFF), before = frame;
+  CHECK(!xtcview::blitGrayPortrait(data, 1, 8, 480, 0, frame.data(), stride, rows, xtcview::GrayPass::Base));
+  CHECK(!xtcview::blitGrayPortrait(data, 1, 8, 0, 793, frame.data(), stride, rows, xtcview::GrayPass::Base));
+  CHECK(!xtcview::blitGrayPortrait(data, 1, 8, -1, 0, frame.data(), stride, rows, xtcview::GrayPass::Base));
+  CHECK(frame == before);
+}
 }  // namespace
 
 int main() {
+  directCopyMatchesPixels();
   ReaderSession fast;
   fast.onRenderComplete(1000, 1792018700, 100);
   for (int n = 1; n <= 10; ++n) {

@@ -163,6 +163,7 @@ class Uc8279X4Driver : public PanelDriver {
   std::unique_ptr<uint8_t[], FreeSelectionMask> _selectionTouched;
   bool _grayImagePass = false;
   bool _grayBaseValid = false;
+  bool _planesRestored = false;  // displayGray() left the B/W base in both planes; any plane write clears it
   bool _absoluteGrayPlanes = false;
   bool _absoluteInput = false;
   bool _directGrayPass = false;

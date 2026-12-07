@@ -15,6 +15,11 @@ class XtcReaderActivity final : public ReaderActivity {
   bool barBookTitleLoaded = false;
   mutable uint32_t lastSavedPage = UINT32_MAX;
   std::unique_ptr<ReaderToolbarUi> pageSettings;
+  // The page the last render drew, and the neighbour read ahead while it is
+  // being looked at. Touched only under RenderLock.
+  uint32_t renderedPage = UINT32_MAX;
+  uint32_t prefetchPage = UINT32_MAX;
+  std::unique_ptr<uint8_t[]> prefetchBuffer;
   ReaderToolbarUi::Model overlayModel;
   int settingsTab = 0, settingsPage = 0;
   void renderPageSettings();
@@ -27,6 +32,9 @@ class XtcReaderActivity final : public ReaderActivity {
   };
 
   void renderPage();
+  size_t pageBufferSize() const;
+  void schedulePrefetch(uint32_t previousPage);
+  void runIdleWork() override;
   void renderConfiguredBars();
   void openChapterSelection();
   void restoreContentsPosition(ContentsPosition position) override;

@@ -235,7 +235,8 @@ void XtcReaderActivity::renderBook() {
   }
 
   renderPage();
-  saveProgress();
+  // Already turned again: the render that follows saves the newer position.
+  if (renderedPage == currentPage || isAtEndOfBook()) saveProgress();
   if (pageSettings) {
     renderPageSettings();
     renderer.displayBuffer(HalDisplay::FAST_REFRESH);
@@ -351,30 +352,60 @@ void XtcReaderActivity::renderConfiguredBars() {
   drawConfiguredBars(data);
 }
 
+size_t XtcReaderActivity::pageBufferSize() const {
+  const size_t width = xtc->getPageWidth(), height = xtc->getPageHeight();
+  return xtc->getBitDepth() == 2 ? width * ((height + 7) / 8) * 2 : (width + 7) / 8 * height;
+}
+
+// Reads the next page in the reading direction once this one is on the panel.
+// PSRAM boards only: elsewhere a retained page would starve the heap.
+void XtcReaderActivity::schedulePrefetch(const uint32_t previousPage) {
+#ifdef BOARD_HAS_PSRAM
+  const bool backward = previousPage != UINT32_MAX && renderedPage < previousPage;
+  if (backward && renderedPage == 0) return;
+  const uint32_t target = backward ? renderedPage - 1 : renderedPage + 1;
+  if (target >= xtc->getPageCount()) return;
+  prefetchPage = target;
+  prefetchBuffer.reset();
+  activityManager.requestIdleWork(*this);
+#else
+  (void)previousPage;
+#endif
+}
+
+void XtcReaderActivity::runIdleWork() {
+  if (!xtc || prefetchBuffer || prefetchPage >= xtc->getPageCount()) return;
+  const size_t size = pageBufferSize();
+  auto buffer = makeUniqueNoThrow<uint8_t[]>(size);
+  // A failure is reported when the page is actually opened.
+  if (buffer && xtc->loadPage(prefetchPage, buffer.get(), size)) prefetchBuffer = std::move(buffer);
+}
+
 void XtcReaderActivity::renderPage() {
+  // The input task can turn the page while this one is still being painted.
+  const uint32_t page = currentPage;
+  const uint32_t previousPage = renderedPage;
+  renderedPage = page;
   const uint16_t pageWidth = xtc->getPageWidth();
   const uint16_t pageHeight = xtc->getPageHeight();
   const uint8_t bitDepth = xtc->getBitDepth();
 
-  size_t pageBufferSize;
-  if (bitDepth == 2) {
-    pageBufferSize = static_cast<size_t>(pageWidth) * ((static_cast<size_t>(pageHeight) + 7) / 8) * 2;
-  } else {
-    pageBufferSize = ((pageWidth + 7) / 8) * pageHeight;
-  }
-
-  auto pageBuffer = makeUniqueNoThrow<uint8_t[]>(pageBufferSize);
+  const size_t bufferSize = pageBufferSize();
+  auto pageBuffer = std::move(prefetchBuffer);
+  const bool prefetched = pageBuffer && prefetchPage == page;
+  prefetchPage = UINT32_MAX;
+  if (!pageBuffer) pageBuffer = makeUniqueNoThrow<uint8_t[]>(bufferSize);
   if (!pageBuffer) {
-    LOG_ERR("XTR", "Failed to allocate page buffer (%lu bytes)", pageBufferSize);
+    LOG_ERR("XTR", "Failed to allocate page buffer (%lu bytes)", bufferSize);
     renderer.clearScreen();
     renderer.drawCenteredText(UI_12_FONT_ID, 300, tr(STR_MEMORY_ERROR), true, EpdFontFamily::BOLD);
     renderer.displayBuffer();
     return;
   }
 
-  size_t bytesRead = xtc->loadPage(currentPage, pageBuffer.get(), pageBufferSize);
+  const size_t bytesRead = prefetched ? bufferSize : xtc->loadPage(page, pageBuffer.get(), bufferSize);
   if (bytesRead == 0) {
-    LOG_ERR("XTR", "Failed to load page %lu: bufferSize=%lu bitDepth=%u error=%s", currentPage, pageBufferSize,
+    LOG_ERR("XTR", "Failed to load page %lu: bufferSize=%lu bitDepth=%u error=%s", page, bufferSize,
             bitDepth, xtc::errorToString(xtc->getLastError()));
     renderer.clearScreen();
     renderer.drawCenteredText(UI_12_FONT_ID, 300, tr(STR_PAGE_LOAD_ERROR), true, EpdFontFamily::BOLD);
@@ -404,14 +435,26 @@ void XtcReaderActivity::renderPage() {
     return xtcview::pixel(pageBuffer.get(), pageWidth, pageHeight, bitDepth, view.sourceX(x), view.sourceY(y));
   };
 
-  if (bitDepth == 2) {
+  const bool directCopy = renderer.getOrientation() == GfxRenderer::Portrait && view.width == pageWidth &&
+                          view.height == pageHeight;
+  auto drawGrayPass = [&](xtcview::GrayPass pass) {
+    if (directCopy && xtcview::blitGrayPortrait(pageBuffer.get(), pageWidth, pageHeight, view.x, view.y,
+                                                renderer.getFrameBuffer(), renderer.getDisplayWidthBytes(),
+                                                renderer.getDisplayHeight(), pass))
+      return;
     for (int y = 0; y < view.height; ++y) {
       for (int x = 0; x < view.width; ++x) {
-        if (getPixelValue(x, y) >= 1) {
-          renderer.drawPixel(view.x + x, view.y + y, true);
-        }
+        const uint8_t value = getPixelValue(x, y);
+        const bool draw = pass == xtcview::GrayPass::Base  ? value >= 1
+                          : pass == xtcview::GrayPass::Lsb ? value == 1
+                                                           : value == 1 || value == 2;
+        if (draw) renderer.drawPixel(view.x + x, view.y + y, pass == xtcview::GrayPass::Base);
       }
     }
+  };
+
+  if (bitDepth == 2) {
+    drawGrayPass(xtcview::GrayPass::Base);
 
     renderContentsReturn();
     if (pagesUntilFullRefresh <= 1) {
@@ -432,45 +475,35 @@ void XtcReaderActivity::renderPage() {
       pagesUntilFullRefresh--;
     }
 
-    renderer.clearScreen(0x00);
-    for (int y = 0; y < view.height; ++y) {
-      for (int x = 0; x < view.width; ++x) {
-        if (getPixelValue(x, y) == 1) {
-          renderer.drawPixel(view.x + x, view.y + y, false);
-        }
-      }
+    // Turned again while the black-and-white base was going up: the panel and
+    // framebuffer already agree on that base, so drop the gray pass and let the
+    // next page start now. A combined base has not been painted yet.
+    if (currentPage != page && renderer.grayscaleCapabilities().base != HalDisplay::GrayscaleBase::Combined) {
+      markPageRendered();
+      return;
     }
+
+    renderer.clearScreen(0x00);
+    drawGrayPass(xtcview::GrayPass::Lsb);
     renderContentsReturn(true);
     renderer.copyGrayscaleLsbBuffers();
 
     renderer.clearScreen(0x00);
-    for (int y = 0; y < view.height; ++y) {
-      for (int x = 0; x < view.width; ++x) {
-        const uint8_t pv = getPixelValue(x, y);
-        if (pv == 1 || pv == 2) {
-          renderer.drawPixel(view.x + x, view.y + y, false);
-        }
-      }
-    }
+    drawGrayPass(xtcview::GrayPass::Msb);
     renderContentsReturn(true);
     renderer.copyGrayscaleMsbBuffers();
 
     renderer.displayGrayBuffer();
 
     renderer.clearScreen();
-    for (int y = 0; y < view.height; ++y) {
-      for (int x = 0; x < view.width; ++x) {
-        if (getPixelValue(x, y) >= 1) {
-          renderer.drawPixel(view.x + x, view.y + y, true);
-        }
-      }
-    }
+    drawGrayPass(xtcview::GrayPass::Base);
 
     renderContentsReturn();
     renderer.cleanupGrayscaleWithFrameBuffer();
 
-    LOG_DBG("XTR", "Rendered page %lu/%lu (2-bit grayscale)", currentPage + 1, xtc->getPageCount());
+    LOG_DBG("XTR", "Rendered page %lu/%lu (2-bit grayscale)", page + 1, xtc->getPageCount());
     markPageRendered();
+    schedulePrefetch(previousPage);
     return;
   } else {
     for (int y = 0; y < view.height; ++y) {
@@ -491,8 +524,9 @@ void XtcReaderActivity::renderPage() {
   renderContentsReturn();
   ReaderUtils::displayWithRefreshCycle(renderer, pagesUntilFullRefresh);
 
-  LOG_DBG("XTR", "Rendered page %lu/%lu (%u-bit)", currentPage + 1, xtc->getPageCount(), bitDepth);
+  LOG_DBG("XTR", "Rendered page %lu/%lu (%u-bit)", page + 1, xtc->getPageCount(), bitDepth);
   markPageRendered();
+  schedulePrefetch(previousPage);
 }
 
 void XtcReaderActivity::restoreContentsPosition(ContentsPosition position) { currentPage = position.page; }

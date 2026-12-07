@@ -341,6 +341,7 @@ void Uc8279X4Driver::displaySelectionPreview(EpdBus& bus, const uint8_t* fb, con
 }
 
 void Uc8279X4Driver::streamPlane(EpdBus& bus, uint8_t ramCmd, const uint8_t* fb, bool invert) {
+  _planesRestored = false;
   uint8_t row[128];
   const uint16_t wb = _wb <= sizeof(row) ? _wb : sizeof(row);
   bus.cmd(ramCmd);
@@ -388,6 +389,7 @@ void Uc8279X4Driver::streamPlane(EpdBus& bus, uint8_t ramCmd, const uint8_t* fb,
 
 // Same geometry/mirroring as streamPlane, but each visible byte is lhs ^ rhs.
 void Uc8279X4Driver::streamPlaneXor(EpdBus& bus, uint8_t ramCmd, const uint8_t* lhs, const uint8_t* rhs, bool invert) {
+  _planesRestored = false;
   uint8_t row[128];
   const uint16_t wb = _wb <= sizeof(row) ? _wb : sizeof(row);
   bus.cmd(ramCmd);
@@ -797,6 +799,7 @@ void Uc8279X4Driver::displayGray(EpdBus& bus, const uint8_t* fb, bool turnOff, c
   if (_grayBaseValid && _grayBase != nullptr) {
     streamPlane(bus, CMD_DTM1, _grayBase);
     streamPlane(bus, CMD_DTM2, _grayBase);
+    _planesRestored = true;
     _oldPlaneValid = true;
     _needFullClear = false;
   }
@@ -917,6 +920,7 @@ void Uc8279X4Driver::cleanupGrayscaleBuffers(EpdBus& bus, const uint8_t* bw) {
   // Re-seed the OLD plane (0x10) with the clean B/W frame the reader restored —
   // same rationale as the UC8179 sibling. (displayGray already restored the base
   // to both planes; this covers callers that reach cleanup by another route.)
+  if (_planesRestored && _oldPlaneValid) return;
   streamPlane(bus, CMD_DTM1, bw);
   _oldPlaneValid = true;
   // RAM restoration does not cancel a requested physical clean.
