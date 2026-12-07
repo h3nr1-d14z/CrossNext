@@ -27,7 +27,12 @@ class Store final : public PersistableStore<Store> {
   static Store& get() { return getLoadedInstance(); }
   void toJson(JsonDocument& doc) const;
   bool fromJson(JsonVariantConst doc);
+#if CROSSNEXT_LITE
+  // Lite has no BookOrbit settings screen; every sync path checks this first.
+  bool configured() const { return false; }
+#else
   bool configured() const { return !url.empty() && !username.empty() && !password.empty(); }
+#endif
   bool authenticated() const { return authenticationVerified && configured(); }
   bool setAuthenticated(bool verified);
   KOReaderEndpoint endpoint(const std::function<bool()>& cancelled = {}) const;

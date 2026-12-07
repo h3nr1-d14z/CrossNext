@@ -7,12 +7,18 @@
 #include <HalTiltSensor.h>
 #include <I18n.h>
 #include <esp_mac.h>
+#if CONFIG_IDF_TARGET_ESP32S3 && !defined(SIMULATOR)
+#include <esp_efuse.h>
+#include <esp_efuse_table.h>
+#include <esp_ota_ops.h>
+#endif
 
 #include <cstdio>
 
 #include "MappedInputManager.h"
 #include "apps_local/ui/PixelMenuTheme.h"
 #include "components/UITheme.h"
+#include "platform/BootGuard.h"
 
 namespace fui = freeink::ui;
 
@@ -29,6 +35,9 @@ enum MenuItem {
   ITEM_RTC,
   ITEM_IMU,
   ITEM_MAC,
+  ITEM_SLOT,
+  ITEM_USB_FUSES,
+  ITEM_BOOT_FUSES,
 };
 
 // Deliberately hardcoded English, exempt from the tr() rule: support reads
@@ -36,7 +45,7 @@ enum MenuItem {
 // identical on every unit.
 const char* const menuNames[AboutActivity::ITEM_COUNT] = {
     "Device", "Firmware",          "Chip",        "Flash", "Display Controller", "Resolution", "Touch", "Frontlight",
-    "RTC",    "Tilt Sensor (IMU)", "MAC Address",
+    "RTC",    "Tilt Sensor (IMU)", "MAC Address", "Firmware Slot",      "USB Fuses",  "Boot Fuses",
 };
 
 // Chip part numbers, not user prose — deliberately untranslated.
@@ -93,7 +102,7 @@ void AboutActivity::onEnter() {
     rowItems_[i].actionValue = static_cast<int16_t>(i);
   }
 
-  char buf[32];
+  char buf[64];
   // Hardware and firmware information is fixed after boot; fill it once here.
   // BoardConfig::ACTIVE reflects RUNTIME detection: selectDevice() picked the
   // profile and applyXteinkDisplayController() may have promoted the display
@@ -118,6 +127,29 @@ void AboutActivity::onEnter() {
   esp_read_mac(mac, ESP_MAC_WIFI_STA);
   snprintf(buf, sizeof(buf), "%02X:%02X:%02X:%02X:%02X:%02X", mac[0], mac[1], mac[2], mac[3], mac[4], mac[5]);
   rowValues_[ITEM_MAC] = buf;
+#if CONFIG_IDF_TARGET_ESP32S3 && !defined(SIMULATOR)
+  // Read-only. 1 means the factory burned that restriction; it cannot be undone.
+  const auto fuse = [](const esp_efuse_desc_t* field[]) {
+    size_t bits = 0;
+    esp_efuse_read_field_cnt(field, &bits);
+    return static_cast<unsigned>(bits);
+  };
+  if (const esp_partition_t* slot = esp_ota_get_running_partition()) {
+    snprintf(buf, sizeof(buf), "%s, %u KB, rollback: %s", slot->label, static_cast<unsigned>(slot->size / 1024),
+             bootguard::rollbackSupport());
+    rowValues_[ITEM_SLOT] = buf;
+  }
+  snprintf(buf, sizeof(buf), "serial %u jtag %u dl-serial %u dl-otg %u phy %u", fuse(ESP_EFUSE_DIS_USB_SERIAL_JTAG),
+           fuse(ESP_EFUSE_DIS_USB_JTAG), fuse(ESP_EFUSE_DIS_USB_SERIAL_JTAG_DOWNLOAD_MODE),
+           fuse(ESP_EFUSE_DIS_USB_OTG_DOWNLOAD_MODE), fuse(ESP_EFUSE_USB_PHY_SEL));
+  rowValues_[ITEM_USB_FUSES] = buf;
+  snprintf(buf, sizeof(buf), "download %u secure-dl %u secure-boot %u encrypt %u", fuse(ESP_EFUSE_DIS_DOWNLOAD_MODE),
+           fuse(ESP_EFUSE_ENABLE_SECURITY_DOWNLOAD), fuse(ESP_EFUSE_SECURE_BOOT_EN),
+           fuse(ESP_EFUSE_SPI_BOOT_CRYPT_CNT));
+  rowValues_[ITEM_BOOT_FUSES] = buf;
+#else
+  rowValues_[ITEM_SLOT] = rowValues_[ITEM_USB_FUSES] = rowValues_[ITEM_BOOT_FUSES] = "-";
+#endif
 }
 
 void AboutActivity::buildScreen(UiScreen& screen) {

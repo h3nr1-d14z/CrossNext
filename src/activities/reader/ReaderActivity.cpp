@@ -420,6 +420,7 @@ void ReaderActivity::loop() {
   // A skip is navigation, not reading: it never counts toward session dwell.
   notePageTurn(!skip && !prevTriggered, changed);
   if (changed && (touch.prev || touch.next)) haptic_feedback::touchAction(skip);
+  if (changed && !skip && isAtEndOfBook() && openNextVolume()) return;
   requestUpdate();
 }
 

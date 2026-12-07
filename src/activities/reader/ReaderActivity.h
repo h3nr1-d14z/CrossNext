@@ -98,6 +98,8 @@ class ReaderActivity : public Activity {
   // Called with the render lock held, after the completion record is durable.
   virtual bool saveFinishedPosition() = 0;
   virtual void onReturnFromEndOfBook() {}
+  // Turning past the last page: true when another book takes over instead of the end screen.
+  virtual bool openNextVolume() { return false; }
 
   virtual void renderBook() = 0;
   virtual void applyInitialOrientation();

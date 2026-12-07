@@ -31,22 +31,18 @@ struct Bank {
   int accepted;
 };
 #if CROSSNEXT_ENGLISH_ONLY
-// English-only builds keep just the curated answers in flash. Guesses outside
-// them are accepted through the SD vocabulary (NativeWordle::acceptsBuiltin),
-// which already covers far more words than the old resident guess list, and
-// the activity plays from that SD bank whenever it is installed. The answers
-// are a sorted subset of the old guess list, so the binary search still holds.
+// English-only builds drop the Spanish banks and keep the full English guess list.
 Bank bankFor(int letters, int /*language*/) {
   switch (letters) {
     case 4:
-      return Bank{&data::words4[0][0], int(sizeof(data::words4) / 5), &data::words4[0][0],
-                  int(sizeof(data::words4) / 5)};
+      return Bank{&data::words4[0][0], int(sizeof(data::words4) / 5), &data::guesses4[0][0],
+                  int(sizeof(data::guesses4) / 5)};
     case 5:
-      return Bank{&data::words5[0][0], int(sizeof(data::words5) / 6), &data::words5[0][0],
-                  int(sizeof(data::words5) / 6)};
+      return Bank{&data::words5[0][0], int(sizeof(data::words5) / 6), &data::guesses5[0][0],
+                  int(sizeof(data::guesses5) / 6)};
     case 6:
-      return Bank{&data::words6[0][0], int(sizeof(data::words6) / 7), &data::words6[0][0],
-                  int(sizeof(data::words6) / 7)};
+      return Bank{&data::words6[0][0], int(sizeof(data::words6) / 7), &data::guesses6[0][0],
+                  int(sizeof(data::guesses6) / 7)};
     default:
       return {nullptr, 0, nullptr, 0};
   }

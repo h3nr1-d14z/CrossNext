@@ -46,6 +46,7 @@ class XtcReaderActivity final : public ReaderActivity {
 
   bool loadBook() override;
   bool saveFinishedPosition() override;
+  bool openNextVolume() override;
   std::string getBookTitle() const override { return xtc ? xtc->getTitle() : ""; }
   std::string getBookAuthor() const override { return xtc ? xtc->getAuthor() : ""; }
   std::string getBookThumbBmpPath() const override { return xtc ? xtc->getThumbBmpPath() : ""; }

@@ -5,6 +5,7 @@
 #include <HalStorage.h>
 #include <I18n.h>
 #include <Memory.h>
+#include <TrustedTime.h>
 
 #include <algorithm>
 #include <iterator>
@@ -19,6 +20,8 @@
 #include "components/UITheme.h"
 #include "fontIds.h"
 #include "util/BookProgress.h"
+#include "util/NextBookFinder.h"
+#include "util/NextVolume.h"
 
 void XtcReaderActivity::openTextSettings() {
   ensureCompletionStatus();
@@ -570,6 +573,29 @@ bool XtcReaderActivity::saveFinishedPosition() {
   publishBookProgress(bookPath, 100);
   currentPage = lastSavedPage = page;
   pageSettings.reset();
+  return true;
+}
+
+bool XtcReaderActivity::openNextVolume() {
+  // Volumes of one series sit side by side in a folder, named by number.
+  const auto candidates = NextBookFinder::findNextBooks(bookPath, 1);
+  const size_t nameStart = bookPath.find_last_of('/') + 1;
+  if (candidates.empty() || !FsHelpers::hasXtcExtension(candidates.front()) ||
+      !nextvolume::follows(std::string_view{bookPath}.substr(nameStart), candidates.front()))
+    return false;
+
+  auto next =
+      ReaderActivity::create(renderer, mappedInput, bookPath.substr(0, nameStart) + candidates.front(), false);
+  if (!next) return false;
+  {
+    // What the end screen would have recorded on its way to the panel.
+    RenderLock lock(*this);
+    saveProgress();
+    readerSession.onRenderComplete(millis(), trustedtime::trustedNow(), getProgressBasisPoints());
+    endRenderedPending.store(true, std::memory_order_release);
+  }
+  recordEndOfBook();
+  activityManager.replaceActivity(std::move(next));
   return true;
 }
 

@@ -66,26 +66,34 @@ constexpr shelf::Item kGames[] = {
     {"PICROSS", &gameicons::Picross40, &PicrossActivity::create},
     {"WORDLE", &gameicons::Wordle40, &WordleActivity::create},
     {"2048", &gameicons::Game204840, &Game2048Activity::create},
+#if !CROSSNEXT_LITE
     {"THE INTERCEPT", &gameicons::Intercept40, &InterceptActivity::create},
+#endif
     {"BATTLESHIP", &gameicons::Battleship40, &BattleshipActivity::create},
     {"SOLITAIRE", &gameicons::Solitaire40, &SolitaireActivity::create},
     {"HEARTS", &gameicons::Hearts40, &HeartsActivity::create},
+#if !CROSSNEXT_LITE
     {"MURDLE", &gameicons::Murdle40, &MurdleActivity::create},
     {"CARNIVORO", &gameicons::Carnivoro40, &CarnivoroActivity::create},
+#endif
     {"CONNECT FOUR", &gameicons::ConnectFour40, &ConnectFourActivity::create},
     {"SUDOKU", &gameicons::Sudoku40, &SudokuActivity::create},
     {"OTHELLO", &navicons::Othello32, &PocketGamesActivity::createOthello},
 };
 constexpr shelf::Item kApps[] = {
+#if !CROSSNEXT_LITE
     {"READING QUEST", &appicons::ReadingQuest40, &ReadingQuestActivity::create},
     {"PET", &appicons::Pet40, &PetActivity::create},
     {"HABITS", &appicons::Habits40, &HabitsActivity::create},
+#endif
     {"TO DO LIST", &appicons::TodoList40, &NotesActivity::createTodo},
     {"NOTES", &appicons::Notes40, &NotesActivity::create},
     {"POMODORO", &appicons::Pomodoro40, &PomodoroActivity::create},
     {"WALLPAPERS", &appicons::Wallpapers40, &WallpapersActivity::create},
     {"QUOTES", &appicons::Quotes40, &QuotesActivity::create},
+#if !CROSSNEXT_LITE
     {"FLASHCARDS", &appicons::Flashcards40, &FlashcardsActivity::create},
+#endif
     {"WORDS", &appicons::Words40, &WordsActivity::create},
     {"CALENDAR", &appicons::Calendar40, &ToolsActivity::calendar},
     {"CLOCK", &appicons::Clock40, &ToolsActivity::clock},

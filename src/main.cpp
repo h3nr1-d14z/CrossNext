@@ -110,6 +110,7 @@ static constexpr uint64_t kTimerWakeMicros = static_cast<uint64_t>(CROSSPLAY_TIM
 #include "fontIds.h"
 #include "network/DeviceReport.h"
 #include "nvs.h"
+#include "platform/BootGuard.h"
 #include "platform/UsbSerialJtagHandoff.h"
 #include "util/ButtonNavigator.h"
 #include "util/LoopDeadline.h"
@@ -220,6 +221,7 @@ static bool finishWifiSessionWithoutRestart() {
 // carry the manual live state across the reboot instead of re-deriving it
 // from settings. The frontlight schedule applies again after setup.
 static void armSilentReboot(const uint32_t target) {
+  bootguard::confirmBeforeReset();
   silentRebootTarget = target;
   silentRebootPayload = frontlightschedule::powerForRestart() ? SILENT_REBOOT_LIGHT_ON : 0;
   silentRebootMagic = SILENT_REBOOT_MAGIC;
@@ -607,6 +609,7 @@ static bool loadSleepFrameBuffer(bool restorePixels) {
 // the `break;` sitting after each of these calls is exactly the shape that
 // would quietly fall through and light the panel if it ever stopped holding.
 CROSSPLAY_SLEEP_NORETURN static void startDeepSleepArmed(const uint64_t timerMicros) {
+  bootguard::confirmBeforeReset();
 #if CROSSPLAY_CAN_ARM_TIMER
   powerManager.startDeepSleep(gpio, timerMicros);
 #else
@@ -897,6 +900,7 @@ void setupDisplayAndFonts(bool seamless = false) {
 
 void setup() {
   BoardConfig::holdPowerRails();
+  bootguard::begin();
 
 #ifdef ENABLE_SERIAL_LOG
 #ifdef CROSSPOINT_WAIT_FOR_USB_SERIAL
@@ -920,6 +924,7 @@ void setup() {
   // checkPanic() clears the watchdog capture marker after a successful SD
   // dump, so retain the boot classification for the later activity route.
   const bool rebootedFromPanic = HalSystem::isRebootFromPanic();
+  if (rebootedFromPanic) bootguard::rejectBoot();
   // And whether that panic wrote its reason down: the same marker, read
   // before checkPanic() clears it, so the device report can tell this crash's
   // reason from the last abort's.
@@ -988,6 +993,7 @@ void setup() {
   // We need 6 open files concurrently when parsing a new chapter
   if (!Storage.begin()) {
     LOG_ERR("MAIN", "SD card initialization failed");
+    bootguard::rejectBoot();
     setupDisplayAndFonts(isSilentReboot);
     activityManager.goToFullScreenMessage("SD card error", EpdFontFamily::BOLD);
     return;
@@ -1337,6 +1343,7 @@ static bool pacedLine(const char* text, const unsigned long timeoutMs) {
 #endif
 
 void loop() {
+  bootguard::tick();
   static unsigned long maxLoopDuration = 0;
   const unsigned long loopStartTime = millis();
   static unsigned long lastMemPrint = 0;
@@ -1533,6 +1540,7 @@ void loop() {
         activityManager.prepareForRestart();
         Storage.prepareForDeepSleep();
         LOG_INF("POWER", "Restart requested");
+        bootguard::confirmBeforeReset();
         ESP.restart();
       } else {
         if (powerAction == powermenu::Action::Off) powerManager.requestPowerOff();
