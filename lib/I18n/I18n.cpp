@@ -44,24 +44,12 @@ void I18n::setLanguage(Language lang) {
 }
 
 bool I18n::loadLanguagePack(const char* filename) {
-#if CROSSNEXT_ENGLISH_ONLY
   // English-only builds ignore SD language packs, so Pack::load and its key
   // hash tables (PACK_KEY_HASHES/PACK_KEY_IDS, ~73 KB) are never linked.
   (void)filename;
   _language = Language::EN;
   externalActive = false;
   return false;
-#else
-  if (externalPack.loaded()) return false;
-  if (!externalPack.load(filename)) {
-    _language = Language::EN;
-    externalActive = false;
-    return false;
-  }
-  _language = languageFromCode(externalPack.info().code);
-  externalActive = true;
-  return true;
-#endif
 }
 
 const char* I18n::getLanguageName() const {

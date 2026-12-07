@@ -123,72 +123,8 @@ void ReadingStatsSyncActivity::start() {
     requestUpdate();
     return;
   }
-#if !CROSSNEXT_LITE
-  client.close();
-  importer.reset();
-  uploader.reset();
-  progress.reset();
-  {
-    RenderLock lock;
-    phase = Phase::UploadStats;
-  }
-  cancelFlag = false;
-  if (!KOREADER_STORE.hasCredentials()) {
-    RenderLock lock;
-    result = Result::NoCredentials;
-    ready = false;
-    requestUpdate();
-    return;
-  }
-  if (WiFi.status() == WL_CONNECTED) {
-    beginDownload();
-    return;
-  }
-  auto wifi = makeUniqueNoThrow<WifiSelectionActivity>(renderer, mappedInput);
-  if (!wifi) {
-    RenderLock lock;
-    result = Result::LowMemory;
-    requestUpdate();
-    return;
-  }
-  ownsWifi = !devmode::holdsRadio();
-  {
-    RenderLock lock;
-    result = Result::Busy;
-    waitingWifi = true;
-    ready = false;
-  }
-  startActivityForResult(std::move(wifi), [this](const ActivityResult& connection) {
-    waitingWifi = false;
-    if (connection.isCancelled || WiFi.status() != WL_CONNECTED) {
-      RenderLock lock;
-      result = Result::Cancelled;
-      ready = false;
-      requestUpdate();
-    } else
-      beginDownload();
-  });
-#endif
 }
 void ReadingStatsSyncActivity::beginDownload() {
-#if !CROSSNEXT_LITE
-  uploader = makeUniqueNoThrow<readingstats::cloud::Uploader>();
-  if (!uploader) {
-    LOG_ERR("STATS-SYNC", "OOM: upload workspace");
-    RenderLock lock;
-    result = Result::LowMemory;
-    requestUpdate();
-    return;
-  }
-  const auto next = uploader->begin(readingstats::today(), client.deviceTag(), client.accountId(),
-                                    &readingstats::cloud::Client::exchange, &client);
-  RenderLock lock;
-  phase = Phase::UploadStats;
-  result = next;
-  books = 0;
-  ready = false;
-  requestUpdate();
-#endif
 }
 bool ReadingStatsSyncActivity::cancelRequest(void* context) {
   auto& self = *static_cast<ReadingStatsSyncActivity*>(context);
@@ -216,19 +152,6 @@ void ReadingStatsSyncActivity::action(fui::ActionId selected) {
       return;
     case readingui::ImportSetup: {
       if (result == Result::Busy) return;
-#if !CROSSNEXT_LITE
-      auto settings = makeUniqueNoThrow<KOReaderSettingsActivity>(renderer, mappedInput);
-      if (!settings) {
-        LOG_ERR("STATS-SYNC", "OOM: account settings");
-        return;
-      }
-      startActivityForResult(std::move(settings), [this](const ActivityResult&) {
-        RenderLock lock;
-        result = Result::Idle;
-        ready = false;
-        requestUpdate();
-      });
-#endif
       return;
     }
     default:
@@ -270,93 +193,6 @@ void ReadingStatsSyncActivity::loop() {
     }
     return;
   }
-#if !CROSSNEXT_LITE
-  if (result == Result::Busy && !waitingWifi) {
-    if (!ready) requestUpdateAndWait();
-    if (cancelFlag) {
-      if (importer) importer->cancel();
-      if (uploader) uploader->cancel();
-      if (progress) progress->cancel();
-      importer.reset();
-      uploader.reset();
-      progress.reset();
-      client.close();
-      RenderLock lock;
-      result = Result::Cancelled;
-      ready = false;
-      requestUpdate();
-      return;
-    }
-    WifiPowerSaveGuard power;
-    Result next = Result::Busy;
-    uint32_t count = 0;
-    switch (phase) {
-      case Phase::UploadStats:
-        next = uploader->step();
-        count = uploader->data().count();
-        if (next == Result::Success) {
-          importer = makeUniqueNoThrow<readingstats::cloud::Importer>();
-          if (importer) {
-            importer->setDevice(uploader->deviceId());
-            next = importer->begin(readingstats::today(), trustedtime::trustedNow(), client.accountId(),
-                                   &readingstats::cloud::Client::fetch, &client, &uploader->data());
-            {
-              RenderLock lock;
-              phase = Phase::DownloadStats;
-            }
-          } else {
-            LOG_ERR("STATS-SYNC", "OOM: download workspace");
-            next = Result::LowMemory;
-          }
-        }
-        break;
-      case Phase::DownloadStats:
-        next = importer->step();
-        count = importer->booksRead();
-        if (next == Result::Success) {
-          importer.reset();
-          uploader.reset();
-          // Release the statistics projection before the single-book workspace.
-          progress = makeUniqueNoThrow<readingstats::cloud::ProgressSync>(renderer);
-          {
-            RenderLock lock;
-            phase = Phase::Progress;
-          }
-          if (progress) {
-            next = progress->begin(&readingstats::cloud::Client::exchange, &client);
-            count = 0;
-          } else {
-            LOG_ERR("STATS-SYNC", "OOM: progress workspace");
-            next = Result::LowMemory;
-          }
-          {
-            RenderLock lock;
-            ready = false;
-            requestUpdate();
-          }
-        }
-        break;
-      case Phase::Progress:
-        next = progress->step();
-        count = progress->processed();
-        break;
-    }
-    if (next != Result::Busy) {
-      client.close();
-      importer.reset();
-      uploader.reset();
-      progress.reset();
-    }
-    RenderLock lock;
-    if (next != result || count != books) {
-      result = next;
-      books = count;
-      ready = false;
-      requestUpdate();
-    }
-    return;
-  }
-#endif
   if (mappedInput.wasReleased(MappedInputManager::Button::Confirm)) {
     action(result == Result::Success ? readingui::ImportDone : readingui::ImportStart);
     return;

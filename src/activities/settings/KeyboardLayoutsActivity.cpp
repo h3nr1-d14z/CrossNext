@@ -13,6 +13,9 @@
 #include "fontIds.h"
 
 namespace fui = freeink::ui;
+namespace {
+constexpr uint8_t BUILTIN_ROWS = 1;
+}  // namespace
 
 void KeyboardLayoutsActivity::onEnter() {
   workingMask = keyboard_layouts::enabled();
@@ -20,11 +23,9 @@ void KeyboardLayoutsActivity::onEnter() {
   workingLanguages = SETTINGS.keyboardLanguageLayouts | (installed & keyboard_layouts::languageBit(I18N.getLanguage()));
   edited = false;
   rowCount = 0;
-  for (const auto& layout : keyboard_layouts::ALL) languages[rowCount++] = layout.language;
-  for (uint8_t n = 0; n < getLanguageCount(); ++n) {
-    const auto language = static_cast<Language>(n);
-    if (language != Language::OOK && !keyboard_layouts::builtinLanguage(language)) languages[rowCount++] = language;
-  }
+  // English is built in; Vietnamese comes from a keyboard pack on the card.
+  languages[rowCount++] = Language::EN;
+  languages[rowCount++] = Language::VI;
   UiListActivity::onEnter();
 }
 
@@ -41,14 +42,14 @@ const char* KeyboardLayoutsActivity::headerTitle() const { return tr(STR_KEYBOAR
 
 bool KeyboardLayoutsActivity::checked(uint8_t i) const {
   if (i >= rowCount) return false;
-  return i < keyboard_layouts::COUNT ? (workingMask & keyboard_layouts::bitAt(i)) != 0
+  return i < BUILTIN_ROWS ? (workingMask & keyboard_layouts::bitAt(i)) != 0
                                      : (workingLanguages & keyboard_layouts::languageBit(languages[i])) != 0;
 }
 
 bool KeyboardLayoutsActivity::isLocked(uint8_t i) const {
   if (i >= rowCount || !checked(i)) return false;
   if (languages[i] == I18N.getLanguage()) return true;
-  return i < keyboard_layouts::COUNT && (workingMask & ~keyboard_layouts::bitAt(i) & keyboard_layouts::LATIN_BITS) == 0;
+  return i < BUILTIN_ROWS && (workingMask & ~keyboard_layouts::bitAt(i) & keyboard_layouts::LATIN_BITS) == 0;
 }
 
 void KeyboardLayoutsActivity::activateIndex(int index) {
@@ -57,7 +58,7 @@ void KeyboardLayoutsActivity::activateIndex(int index) {
   nav.selected = index;
   app.clearTapFlash();
   if (isAvailable(uint8_t(index)) && !isLocked(uint8_t(index))) {
-    if (index < keyboard_layouts::COUNT)
+    if (index < BUILTIN_ROWS)
       workingMask ^= keyboard_layouts::bitAt(uint8_t(index));
     else
       workingLanguages ^= keyboard_layouts::languageBit(languages[index]);
@@ -80,7 +81,7 @@ bool KeyboardLayoutsActivity::handleCustomInput() {
 
 bool KeyboardLayoutsActivity::isAvailable(uint8_t index) const {
   return index < rowCount &&
-         (index < keyboard_layouts::COUNT || (installed & keyboard_layouts::languageBit(languages[index])) != 0);
+         (index < BUILTIN_ROWS || (installed & keyboard_layouts::languageBit(languages[index])) != 0);
 }
 
 void KeyboardLayoutsActivity::provideRow(void* context, uint16_t index, fui::ListItem& item) {
@@ -89,7 +90,7 @@ void KeyboardLayoutsActivity::provideRow(void* context, uint16_t index, fui::Lis
   const auto language = self.languages[index];
   const char* name = I18N.getLanguageName(language);
   item.label = LanguageUiFonts::supportsText(self.renderer, name, 10) ? name : LANGUAGE_CODES[unsigned(language)];
-  item.value = index < keyboard_layouts::COUNT ? tr(STR_LANGUAGE_BUILT_IN) : tr(STR_LANGUAGE_ON_SD);
+  item.value = index < BUILTIN_ROWS ? tr(STR_LANGUAGE_BUILT_IN) : tr(STR_LANGUAGE_ON_SD);
   item.labelBold = false;
   item.actionValue = int16_t(index);
   item.enabled = self.isAvailable(uint8_t(index));

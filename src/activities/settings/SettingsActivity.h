@@ -28,7 +28,6 @@ enum class SettingAction {
   ImportCrossInk,
   CheckForUpdates,
   SdFirmwareUpdate,
-  Language,
   DownloadFonts,
   TextSettings,
   Plugins,

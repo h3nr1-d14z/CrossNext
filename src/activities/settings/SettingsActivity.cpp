@@ -25,7 +25,6 @@
 #include "HomeButtonSettingsActivity.h"
 #include "KOReaderSettingsActivity.h"
 #include "KeyboardLayoutsActivity.h"
-#include "LanguageSelectActivity.h"
 #include "MappedInputManager.h"
 #include "OpdsServerListActivity.h"
 #include "OtaUpdateActivity.h"
@@ -99,7 +98,7 @@ int settingsGroup(const SettingInfo& s, int category) {
     if (s.valuePtr == &CrossPointSettings::vibration || s.valuePtr == &CrossPointSettings::hapticIntensity) return 2;
     return 0;
   }
-  if (s.action == SettingAction::HomeMenu || s.action == SettingAction::Language) return 0;
+  if (s.action == SettingAction::HomeMenu) return 0;
   if (s.valuePtr == &CrossPointSettings::sleepTimeoutMinutes) return 1;
   if (s.valuePtr == &CrossPointSettings::showHiddenFiles || s.valuePtr == &CrossPointSettings::libraryUseMetadata ||
       s.valuePtr == &CrossPointSettings::removeReadBooksFromRecents ||
@@ -286,18 +285,11 @@ void SettingsActivity::rebuildSettingsLists() {
                             SettingInfo::Action(StrId::STR_HOME_BUTTON, SettingAction::HomeButton));
   }
   systemSettings.push_back(SettingInfo::Action(StrId::STR_WIFI_NETWORKS, SettingAction::Network));
-#if !CROSSNEXT_LITE && (FREEINK_CAP_BLE_HID_HOST || defined(SIMULATOR))
-  systemSettings.push_back(SettingInfo::Action(StrId::STR_BT_PAGE_TURNER, SettingAction::Bluetooth));
-#endif
   // Clock configuration only exists where the RTC probe found hardware; on
   // clockless boards there is nothing to set.
   if (halClock.isAvailable()) {
     systemSettings.push_back(SettingInfo::Action(StrId::STR_CLOCK, SettingAction::ClockSettings));
   }
-#if !CROSSNEXT_LITE
-  systemSettings.push_back(SettingInfo::Action(StrId::STR_KOREADER_SYNC, SettingAction::KOReaderSync));
-  systemSettings.push_back(SettingInfo::Action(StrId::STR_BOOKORBIT, SettingAction::BookOrbit));
-#endif
   systemSettings.push_back(SettingInfo::Action(StrId::STR_OPDS_SERVERS, SettingAction::OPDSBrowser));
   systemSettings.push_back(SettingInfo::Action(StrId::STR_CLEAR_READING_CACHE, SettingAction::ClearCache));
   systemSettings.push_back(SettingInfo::Action(StrId::STR_PREPARE_BOOKS, SettingAction::PrepareBooks));
@@ -308,7 +300,6 @@ void SettingsActivity::rebuildSettingsLists() {
   systemSettings.push_back(SettingInfo::Action(StrId::STR_CROSSINK_IMPORT, SettingAction::ImportCrossInk));
   systemSettings.push_back(SettingInfo::Action(StrId::STR_KEYBOARD_LAYOUTS, SettingAction::KeyboardLayouts));
   systemSettings.push_back(SettingInfo::Action(StrId::STR_ABOUT, SettingAction::About));
-  systemSettings.push_back(SettingInfo::Action(StrId::STR_LANGUAGE, SettingAction::Language));
   // The fork's own System rows go last, under every upstream row, so a reader
   // looking for a CrossPoint setting never scrolls past one of ours to reach
   // it. host-tests/settingsorder/ holds the line. See LOCAL_SCOPE.md.
@@ -442,7 +433,6 @@ void SettingsActivity::rebuildRowItems() {
       item.icon = s.action == SettingAction::Bluetooth                     ? fui::bitmapFromIcon(bluetoothIcon)
                   : s.action == SettingAction::Network                     ? settingsart::Wifi
                   : s.action == SettingAction::HomeMenu                    ? settingsart::Home
-                  : s.action == SettingAction::Language                    ? settingsart::Globe
                   : s.action == SettingAction::ClockSettings               ? settingsart::Clock
                   : s.valuePtr == &CrossPointSettings::sleepTimeoutMinutes ? settingsart::Moon
                   : s.action == SettingAction::TextSettings                ? settingsart::Letters
@@ -796,30 +786,13 @@ void SettingsActivity::toggleCurrentSetting() {
         }
         break;
       case SettingAction::KOReaderSync:
-#if !CROSSNEXT_LITE
-        startActivityForResult(std::make_unique<KOReaderSettingsActivity>(renderer, mappedInput), resultHandler);
-#endif
         break;
       case SettingAction::BookOrbit:
-#if !CROSSNEXT_LITE
-        if (auto activity = makeUniqueNoThrow<bookorbit::SettingsActivity>(renderer, mappedInput))
-          startActivityForResult(std::move(activity), resultHandler);
-        else
-          LOG_ERR("SET", "OOM: BookOrbit settings");
-#endif
         break;
       case SettingAction::OPDSBrowser:
         startActivityForResult(std::make_unique<OpdsServerListActivity>(renderer, mappedInput), resultHandler);
         break;
       case SettingAction::Bluetooth: {
-#if !CROSSNEXT_LITE
-        auto activity = makeUniqueNoThrow<BleSettingsActivity>(renderer, mappedInput);
-        if (!activity) {
-          LOG_ERR("SETTINGS", "OOM: Bluetooth settings");
-          break;
-        }
-        startActivityForResult(std::move(activity), resultHandler);
-#endif
         break;
       }
       case SettingAction::Network: {
@@ -874,16 +847,6 @@ void SettingsActivity::toggleCurrentSetting() {
                                  // TextSettingsActivity saves on each change; no save needed here.
                                  rebuildSettingsLists();
                                });
-        break;
-      case SettingAction::Language:
-        // Row labels are translated once in rebuildRowItems() and don't
-        // re-run on Pop (see ActivityManager::loop()), so a language switch
-        // needs an explicit rebuild here rather than the generic resultHandler.
-        if (auto selector = makeUniqueNoThrow<LanguageSelectActivity>(renderer, mappedInput)) {
-          startActivityForResult(std::move(selector), [this](const ActivityResult&) { rebuildSettingsLists(); });
-        } else {
-          LOG_ERR("SETTINGS", "OOM: LanguageSelectActivity");
-        }
         break;
       case SettingAction::ImportCrossInk: {
         auto activity = makeUniqueNoThrow<ReadingStatsSyncActivity>(renderer, mappedInput, true);
@@ -987,7 +950,6 @@ void SettingsActivity::openSleepTimeoutPicker() {
 
 std::string SettingsActivity::settingValueText(const SettingInfo& setting) {
   if (setting.action == SettingAction::HomeButton) return tr(STR_CONFIGURE);
-  if (setting.action == SettingAction::Language) return I18N.getLanguageName();
   if (setting.type == SettingType::ENUM && setting.valuePtr != nullptr) {
     // Guard like the valueGetter branch below: a corrupt/migrated settings
     // byte must not index past the enum table.

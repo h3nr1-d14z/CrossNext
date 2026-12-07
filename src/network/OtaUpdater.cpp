@@ -18,9 +18,7 @@
 #include "FirmwareBoardTag.h"
 #include "FirmwareFlasher.h"
 #include "ReleaseSources.h"
-#if CROSSNEXT_LITE
 #include "LiteRelease.h"
-#endif
 
 OtaUpdater::OtaUpdaterError OtaUpdater::checkForUpdate() {
   updateAvailable = false;
@@ -110,50 +108,7 @@ bool OtaUpdater::isUpdateNewer() const {
     return false;
   }
 
-#if CROSSNEXT_LITE
   return lite_release::newer(latestVersion.c_str(), CROSSPOINT_VERSION);
-#else
-  int currentMajor = 0, currentMinor = 0, currentPatch = 0;
-  int latestMajor = 0, latestMinor = 0, latestPatch = 0;
-
-  const auto currentVersion = CROSSPOINT_VERSION;
-
-  // semantic version check (only match on 3 segments). A tag that does not
-  // parse as three numbers is not an update this device can reason about, so
-  // it is refused rather than compared as garbage.
-  if (sscanf(latestVersion.c_str(), "%d.%d.%d", &latestMajor, &latestMinor, &latestPatch) != 3) {
-    return false;
-  }
-  sscanf(currentVersion, "%d.%d.%d", &currentMajor, &currentMinor, &currentPatch);
-
-  /*
-   * Compare major versions.
-   * If they differ, return true if latest major version greater than current major version
-   * otherwise return false.
-   */
-  if (latestMajor != currentMajor) return latestMajor > currentMajor;
-
-  /*
-   * Compare minor versions.
-   * If they differ, return true if latest minor version greater than current minor version
-   * otherwise return false.
-   */
-  if (latestMinor != currentMinor) return latestMinor > currentMinor;
-
-  /*
-   * Check patch versions.
-   */
-  if (latestPatch != currentPatch) return latestPatch > currentPatch;
-
-  // If we reach here, it means all segments are equal.
-  // One final check, if we're on an RC build (contains "-rc"), we should consider the latest version as newer even if
-  // the segments are equal, since RC builds are pre-release versions.
-  if (strstr(currentVersion, "-rc") != nullptr) {
-    return true;
-  }
-
-  return false;
-#endif
 }
 
 const std::string& OtaUpdater::getLatestVersion() const { return latestVersion; }
@@ -187,7 +142,6 @@ OtaUpdater::OtaUpdaterError OtaUpdater::installUpdate(ProgressCallback onProgres
     return TOO_LARGE_ERROR;
   }
 
-#if CROSSNEXT_LITE
   // Fetched before the slot is erased: no signature, no install.
   uint8_t signature[lite_release::kMaxSignature];
   size_t signatureLen = 0;
@@ -202,10 +156,10 @@ OtaUpdater::OtaUpdaterError OtaUpdater::installUpdate(ProgressCallback onProgres
     return HTTP_ERROR;
   }
   lite_release::Verifier verifier(latestVersion.c_str());
-#endif
 
   esp_ota_handle_t otaHandle = 0;
-  esp_err_t esp_err = esp_ota_begin(updatePartition, OTA_SIZE_UNKNOWN, &otaHandle);
+  // Erase as the image arrives: wiping the whole slot first sits at 0% for minutes.
+  esp_err_t esp_err = esp_ota_begin(updatePartition, OTA_WITH_SEQUENTIAL_WRITES, &otaHandle);
   if (esp_err != ESP_OK) {
     LOG_ERR("OTA", "esp_ota_begin failed: %s", esp_err_to_name(esp_err));
     return INTERNAL_UPDATE_ERROR;
@@ -252,9 +206,7 @@ OtaUpdater::OtaUpdaterError OtaUpdater::installUpdate(ProgressCallback onProgres
       flashOk = false;
       return false;  // abort the transfer
     }
-#if CROSSNEXT_LITE
     verifier.feed(data, len);
-#endif
     processedSize += len;
     // Fire the callback only on whole-percent change. Per-chunk updates wake the
     // render task, whose framebuffer work contends with TLS on the internal arena,
@@ -281,13 +233,11 @@ OtaUpdater::OtaUpdaterError OtaUpdater::installUpdate(ProgressCallback onProgres
     return flashOk ? HTTP_ERROR : INTERNAL_UPDATE_ERROR;
   }
 
-#if CROSSNEXT_LITE
   if (!verifier.matches(signature, signatureLen)) {
     LOG_ERR("OTA", "Signature does not match; keeping the current firmware");
     esp_ota_abort(otaHandle);
     return SIGNATURE_ERROR;
   }
-#endif
 
   esp_err = esp_ota_end(otaHandle);  // verifies the written image
   if (esp_err != ESP_OK) {

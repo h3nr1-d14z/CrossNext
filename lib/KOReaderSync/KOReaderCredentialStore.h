@@ -65,12 +65,8 @@ class KOReaderCredentialStore : public PersistableStore<KOReaderCredentialStore>
   std::string getMd5Password() const;
 
   // Check if credentials are set
-#if CROSSNEXT_LITE
   // Lite has no sync; every sync path checks this first.
   bool hasCredentials() const { return false; }
-#else
-  bool hasCredentials() const { return !username.empty() && !password.empty(); }
-#endif
 
   // Clear credentials
   void clearCredentials();

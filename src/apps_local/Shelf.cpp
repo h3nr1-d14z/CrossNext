@@ -17,43 +17,27 @@
 #include "ShelfState.h"
 #include "battleship/BattleshipActivity.h"
 #include "calculator/CalculatorActivity.h"
-#include "carnivoro/CarnivoroActivity.h"
 #include "checkers/DraughtsActivity.h"
 #include "chess/ChessActivity.h"
 #include "connectfour/ConnectFourActivity.h"
-#include "flashcards/FlashcardsActivity.h"
-#include "focus/FocusActivity.h"
-#include "forehead/ForeheadActivity.h"
 #include "game2048/Game2048Activity.h"
 #include "go/GoActivity.h"
-#include "habits/HabitsActivity.h"
-#include "hackernews/HackerNewsActivity.h"
 #include "hearts/HeartsActivity.h"
-#include "instapaper/InstapaperActivity.h"
-#include "intercept/InterceptActivity.h"
 #include "minesweeper/MinesweeperActivity.h"
-#include "murdle/MurdleActivity.h"
 #include "notes/NotesActivity.h"
-#include "pet/PetActivity.h"
 #include "picross/PicrossActivity.h"
 #include "player/PlayerActivity.h"
 #include "pocketgames/PocketGamesActivity.h"
-#include "pomodoro/PomodoroActivity.h"
-#include "quest/ReadingQuestActivity.h"
 #include "quotes/QuotesActivity.h"
 #include "solitaire/SolitaireActivity.h"
-#include "study/StudyActivity.h"
 #include "sudoku/SudokuActivity.h"
 #include "tools/ToolsActivity.h"
-#include "toybattle/ToyBattleActivity.h"
 #include "ui/AppMenuIcons.h"
 #include "ui/GameMenuIcons.h"
 #include "ui/NavigationIcons.h"
 #include "wallpapers/WallpapersActivity.h"
-#include "wikipedia/WikipediaActivity.h"
 #include "wordle/WordleActivity.h"
 #include "words/WordsActivity.h"
-#include "xkcd/XkcdActivity.h"
 
 namespace {
 
@@ -66,43 +50,22 @@ constexpr shelf::Item kGames[] = {
     {"PICROSS", &gameicons::Picross40, &PicrossActivity::create},
     {"WORDLE", &gameicons::Wordle40, &WordleActivity::create},
     {"2048", &gameicons::Game204840, &Game2048Activity::create},
-#if !CROSSNEXT_LITE
-    {"THE INTERCEPT", &gameicons::Intercept40, &InterceptActivity::create},
-#endif
     {"BATTLESHIP", &gameicons::Battleship40, &BattleshipActivity::create},
     {"SOLITAIRE", &gameicons::Solitaire40, &SolitaireActivity::create},
     {"HEARTS", &gameicons::Hearts40, &HeartsActivity::create},
-#if !CROSSNEXT_LITE
-    {"MURDLE", &gameicons::Murdle40, &MurdleActivity::create},
-    {"CARNIVORO", &gameicons::Carnivoro40, &CarnivoroActivity::create},
-#endif
     {"CONNECT FOUR", &gameicons::ConnectFour40, &ConnectFourActivity::create},
     {"SUDOKU", &gameicons::Sudoku40, &SudokuActivity::create},
     {"OTHELLO", &navicons::Othello32, &PocketGamesActivity::createOthello},
 };
 constexpr shelf::Item kApps[] = {
-#if !CROSSNEXT_LITE
-    {"READING QUEST", &appicons::ReadingQuest40, &ReadingQuestActivity::create},
-    {"PET", &appicons::Pet40, &PetActivity::create},
-    {"HABITS", &appicons::Habits40, &HabitsActivity::create},
-#endif
     {"TO DO LIST", &appicons::TodoList40, &NotesActivity::createTodo},
     {"NOTES", &appicons::Notes40, &NotesActivity::create},
-#if !CROSSNEXT_LITE
-    {"POMODORO", &appicons::Pomodoro40, &PomodoroActivity::create},
-#endif
     {"WALLPAPERS", &appicons::Wallpapers40, &WallpapersActivity::create},
     {"QUOTES", &appicons::Quotes40, &QuotesActivity::create},
-#if !CROSSNEXT_LITE
-    {"FLASHCARDS", &appicons::Flashcards40, &FlashcardsActivity::create},
-#endif
     {"WORDS", &appicons::Words40, &WordsActivity::create},
     {"CALENDAR", &appicons::Calendar40, &ToolsActivity::calendar},
     {"CLOCK", &appicons::Clock40, &ToolsActivity::clock},
     {"COUNTER", &appicons::Counter40, &ToolsActivity::counter},
-#if !CROSSNEXT_LITE
-    {"FOCUS", &appicons::Focus40, &FocusActivity::create},
-#endif
     {"CALCULATOR", &appicons::Calculator40, &CalculatorActivity::create},
 };
 
@@ -506,13 +469,8 @@ bool openItem(const int folder, const int item, GfxRenderer& renderer, MappedInp
   saveIfChanged(folder, item);
   setOpenTitle(parent.items[item].title, origin);
   const auto create = parent.items[item].create;
-#if CROSSNEXT_LITE
   (void)waking;
   auto activity = create(renderer, mappedInput);
-#else
-  auto activity = waking && create == FocusActivity::create ? FocusActivity::createForWake(renderer, mappedInput)
-                                                            : create(renderer, mappedInput);
-#endif
   if (activity)
     activity->setInterfaceFontSection(folder == 0 ? menufont::Section::Games : menufont::Section::Apps,
                                       menufont::itemFor(parent.items[item].title));

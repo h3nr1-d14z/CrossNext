@@ -25,7 +25,6 @@ freeink::ui::KeyboardLayoutId forLanguage(const Language language) {
   return freeink::ui::KeyboardLayoutId::QwertyEn;
 }
 
-constexpr uint16_t ALL_BITS = static_cast<uint16_t>((uint32_t{1} << COUNT) - 1);
 
 uint16_t layoutBit(const freeink::ui::KeyboardLayoutId id) {
   const uint8_t i = indexOf(id);
@@ -34,21 +33,8 @@ uint16_t layoutBit(const freeink::ui::KeyboardLayoutId id) {
 
 }  // namespace
 
-uint16_t enabled() {
-  // Drop bits naming no layout: the mask comes from a hand-editable file and
-  // survives downgrades, so it can carry bits this build does not have. Left
-  // in, such a mask would read as "configured" while enabling nothing.
-  uint16_t configured = static_cast<uint16_t>(SETTINGS.keyboardLayouts & ALL_BITS);
-  if (configured) configured |= layoutBit(forLanguage(I18N.getLanguage()));
-  if (configured != 0) {
-    if (configured & LATIN_BITS) return configured;
-    return static_cast<uint16_t>(configured | layoutBit(freeink::ui::KeyboardLayoutId::QwertyEn));
-  }
-  // Unconfigured: the UI language's layout plus English. An English UI collapses
-  // to one layout and the language key disappears -- there is nowhere to go.
-  return static_cast<uint16_t>(layoutBit(forLanguage(I18N.getLanguage())) |
-                               layoutBit(freeink::ui::KeyboardLayoutId::QwertyEn));
-}
+// English is the only built-in layout offered.
+uint16_t enabled() { return layoutBit(freeink::ui::KeyboardLayoutId::QwertyEn); }
 
 freeink::ui::KeyboardLayoutId startingLayout() {
   const freeink::ui::KeyboardLayoutId preferred = forLanguage(I18N.getLanguage());

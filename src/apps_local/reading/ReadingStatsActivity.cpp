@@ -1170,29 +1170,6 @@ void ReadingStatsActivity::importHistory() {
   requestUpdate();
 }
 void ReadingStatsActivity::syncHistory() {
-#if !CROSSNEXT_LITE
-  if (*initialBook || !readingstats::cloud::Client::configured()) return;
-  auto next = makeUniqueNoThrow<ReadingStatsSyncActivity>(renderer, mappedInput);
-  if (!next) {
-    LOG_ERR("STATS", "OOM: import activity");
-    return;
-  }
-  repository.close();
-  cloudAvailable = false;
-  if (combined) combined.reset();
-  if (cloud) cloud->close();
-  startActivityForResult(std::move(next), [this](const ActivityResult& result) {
-    (void)result;
-    auto replacement = makeUniqueNoThrow<ReadingStatsActivity>(renderer, mappedInput);
-    if (replacement) {
-      replacement->useHistory(History::Cloud);
-      activityManager.replaceActivity(std::move(replacement));
-    } else {
-      LOG_ERR("STATS", "OOM: imported history");
-      activityManager.goHome(HomeMenuItem::READING_STATS);
-    }
-  });
-#endif
 }
 void ReadingStatsActivity::loadCloud() {
   const bool crossink =

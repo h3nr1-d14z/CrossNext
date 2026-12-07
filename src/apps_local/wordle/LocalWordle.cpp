@@ -4,9 +4,6 @@
 #include <cstring>
 #include <numeric>
 
-#if !CROSSNEXT_ENGLISH_ONLY
-#include "SpanishWords.generated.h"
-#endif
 #include "WordleWords.generated.h"
 
 namespace localwordle {
@@ -30,7 +27,6 @@ struct Bank {
   const char* guesses;
   int accepted;
 };
-#if CROSSNEXT_ENGLISH_ONLY
 // English-only builds drop the Spanish banks and keep the full English guess list.
 Bank bankFor(int letters, int /*language*/) {
   switch (letters) {
@@ -47,29 +43,6 @@ Bank bankFor(int letters, int /*language*/) {
       return {nullptr, 0, nullptr, 0};
   }
 }
-#else
-Bank bankFor(int letters, int language) {
-  switch (letters) {
-    case 4:
-      return language ? Bank{&data::eswords4[0][0], int(sizeof(data::eswords4) / 5), &data::esguesses4[0][0],
-                             int(sizeof(data::esguesses4) / 5)}
-                      : Bank{&data::words4[0][0], int(sizeof(data::words4) / 5), &data::guesses4[0][0],
-                             int(sizeof(data::guesses4) / 5)};
-    case 5:
-      return language ? Bank{&data::eswords5[0][0], int(sizeof(data::eswords5) / 6), &data::esguesses5[0][0],
-                             int(sizeof(data::esguesses5) / 6)}
-                      : Bank{&data::words5[0][0], int(sizeof(data::words5) / 6), &data::guesses5[0][0],
-                             int(sizeof(data::guesses5) / 6)};
-    case 6:
-      return language ? Bank{&data::eswords6[0][0], int(sizeof(data::eswords6) / 7), &data::esguesses6[0][0],
-                             int(sizeof(data::esguesses6) / 7)}
-                      : Bank{&data::words6[0][0], int(sizeof(data::words6) / 7), &data::guesses6[0][0],
-                             int(sizeof(data::guesses6) / 7)};
-    default:
-      return {nullptr, 0, nullptr, 0};
-  }
-}
-#endif
 }  // namespace
 int wordCount(int letters, int language) { return bankFor(letters, language).count; }
 const char* wordAt(int letters, int index, int language) {

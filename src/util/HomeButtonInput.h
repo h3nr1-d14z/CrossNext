@@ -24,9 +24,7 @@ enum class HomeButtonAction : uint8_t {
 };
 
 constexpr bool selectableHomeAction(HomeButtonAction action) {
-#if CROSSNEXT_LITE
   if (action == HomeButtonAction::Sync) return false;
-#endif
   return action != HomeButtonAction::Dictionary && action != HomeButtonAction::CreateClipping &&
          action != HomeButtonAction::Footnotes && uint8_t(action) <= uint8_t(HomeButtonAction::OpenShortcut);
 }
