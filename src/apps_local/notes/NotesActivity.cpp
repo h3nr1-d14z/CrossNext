@@ -19,6 +19,7 @@
 #include "../Shelf.h"
 #include "../google/GoogleSync.h"
 #include "../reading/ReadingStatsCore.h"
+#include "../tools/ToolsActivity.h"
 #include "../ui/Dashboard.h"
 #include "../ui/PixelMenuTheme.h"
 #include "../ui/ReadingToolsUi.h"
@@ -118,13 +119,14 @@ void NotesActivity::rebuildRows() {
   }
   taskDues_.assign(taskTexts_.size(), "");
   if (todo && openName_ == notes::kFreeTasksName) {
-    auto synced = googlesync::tasks();
+    const auto known = googlesync::tasks();
+    const auto match = googletasks::knownOf(known, doc_);
     tm local{};
     const time_t now = std::time(nullptr);
     localtime_r(&now, &local);
     const int today = readingstats::dayIndex({local.tm_year + 1900, local.tm_mon + 1, local.tm_mday});
     for (size_t i = 0; i < taskTexts_.size(); i++)
-      taskDues_[i] = googlesync::dueLabel(googletasks::takeDue(synced, taskTexts_[i]), today, false);
+      if (match[i] >= 0) taskDues_[i] = googlesync::dueLabel(known[match[i]].due, today, false);
   }
   taskRows_.clear();
   taskRows_.reserve(taskTexts_.size());
@@ -651,6 +653,25 @@ void NotesActivity::askLine() {
   });
 }
 
+void NotesActivity::askDue(const int index) {
+  if (index < 0 || index >= static_cast<int>(taskTexts_.size())) return;
+  auto picker = ToolsActivity::pickDay(renderer, mappedInput, taskTexts_[index]);
+  if (!picker) {
+    showNotice(tr(STR_UI_THERE_WAS_NOT_ENOUGH_MEMORY_TO_F5C32D));
+    return;
+  }
+  startActivityForResult(std::move(picker), [this, index](const ActivityResult& result) {
+    interactionsReady_ = false;
+    if (!result.isCancelled) {
+      syncText_ = googlesync::setDue(doc_, static_cast<size_t>(index), int(std::get<IntervalResult>(result.data).value))
+                      ? ""
+                      : "Could not save the date";
+      refreshFromDoc();
+    }
+    requestUpdate();
+  });
+}
+
 // --- Typing from a phone -------------------------------------------------
 
 void NotesActivity::startPhone() {
@@ -880,6 +901,9 @@ void NotesActivity::loop() {
       syncText_ = "Syncing with Google...";
       interactionsReady_ = false;
       requestUpdate();
+      return;
+    case notesui::ActionDue:
+      askDue(action.value);
       return;
     case notesui::ActionFreeTasks:
       if (todo) openFreeTasks();

@@ -13,6 +13,8 @@ class ToolsActivity final : public Activity {
   static std::unique_ptr<Activity> calendar(GfxRenderer&, MappedInputManager&);
   static std::unique_ptr<Activity> clock(GfxRenderer&, MappedInputManager&);
   static std::unique_ptr<Activity> counter(GfxRenderer&, MappedInputManager&);
+  // Returns an IntervalResult: a readingstats day index, or 0 for no day.
+  static std::unique_ptr<Activity> pickDay(GfxRenderer&, MappedInputManager&, const std::string& title);
   void onEnter() override;
   void onExit() override;
   void loop() override;
@@ -43,5 +45,9 @@ class ToolsActivity final : public Activity {
   void loadPersonalDays();
   void loadGoogle();
   void fillAgenda();
+  void fillWeek();
+  void askTask();
+  void leave();
+  void picked(int day);
   void persist();
 };

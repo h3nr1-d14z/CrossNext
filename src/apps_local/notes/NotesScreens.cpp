@@ -438,6 +438,7 @@ namespace {
 
 constexpr int16_t kItemPad = 16;  // above and below an item's text block
 constexpr int16_t kDueLine = 24;
+constexpr int16_t kDueButton = 60;
 constexpr int16_t kParaGap = 12;  // between two paragraphs of a note
 constexpr int16_t kGrowCap = 36;  // the most a row grows when the whole list fits one page
 
@@ -477,7 +478,8 @@ NoteFlow flowNote(const fui::DrawTarget& target, const NoteModel& model, const f
   flow.lineHeight = target.lineHeight(flow.body.font);
   if (flow.lineHeight <= 0) flow.lineHeight = 1;
   flow.textWidth =
-      model.page ? band.width : static_cast<int16_t>(band.width - kBoxSide - toybox::kGutter - (model.todo ? 24 : 0));
+      model.page ? band.width : static_cast<int16_t>(band.width - kBoxSide - toybox::kGutter - (model.todo ? 24 : 0) -
+                                                          (model.canSync ? kDueButton : 0));
 
   // Long tasks continue on another page, with every segment bound to the same item.
   const int usable = band.height - (dense ? 16 + kDueLine : pageLabelReserve(target) + 2 * kItemPad + (model.todo ? 56 : 0));
@@ -680,7 +682,15 @@ void noteRows(toybox::Screen& screen, const NoteModel& model, const fui::Rect& b
     if (block.due)
       dashboard::text(screen, fui::makeRect(textX, textTop + textHeight, flow.textWidth, block.due), task.due, 3,
                       fui::TextAlign::Left);
-    if (!model.asleep) rowHit(screen, row, ActionToggleTask, block.item);
+    const int16_t dueButton = model.canSync && !task.checked ? kDueButton : 0;
+    if (dueButton) {
+      const auto side = fui::makeRect(row.right() - dueButton, row.y, dueButton, row.height);
+      screen.target().fill(fui::makeRect(side.x, side.y + 12, 1, side.height - 24), dashboard::ink);
+      dashboard::icon(screen, fui::makeRect(side.x + 14, side.y + (side.height - 32) / 2, 32, 32), extra_calendar_32);
+      dashboard::hit(screen, side, ActionDue, block.item);
+    }
+    if (!model.asleep)
+      rowHit(screen, fui::makeRect(row.x, row.y, row.width - dueButton, row.height), ActionToggleTask, block.item);
     y = static_cast<int16_t>(y + row.height + (model.todo && model.asleep ? 12 : 0));
   }
 }

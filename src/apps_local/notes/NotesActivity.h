@@ -68,6 +68,7 @@ class NotesActivity final : public Activity {
   notesui::NoteModel noteModel() const;
   void askRename();
   void askLine();
+  void askDue(int index);
   void showNotice(const std::string& text);
   void startPhone();
   void stopPhone();

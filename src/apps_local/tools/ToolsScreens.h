@@ -24,11 +24,17 @@ enum : freeink::ui::ActionId {
   SelectDay,
   HourFormat,
   Sync,
-  MoreAgenda
+  MoreAgenda,
+  AddTask,
+  Week,
+  Month,
+  Tomorrow,
+  NoDay
 };
 struct AgendaItem {
   std::string text;
   bool task = false;
+  bool heading = false;
 };
 struct Model {
   Kind kind = Kind::Calendar;
@@ -43,8 +49,11 @@ struct Model {
   bool google = false;
   uint32_t busy = 0;               // days of the shown month with something on, bit 0 for the 1st
   std::vector<AgendaItem> agenda;  // of the selected day
+  bool week = false;               // the next seven days instead, also in `agenda`
   int agendaPage = 0;
   std::string message;  // how the last sync went
+  bool picking = false;  // a due day, for the task `title`
+  std::string title;
 };
 struct Work {
   freeink::ui::ButtonProps button;

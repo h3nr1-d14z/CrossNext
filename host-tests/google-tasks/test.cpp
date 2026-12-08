@@ -5,6 +5,10 @@
 #include "../../src/apps_local/google/GoogleTasks.h"
 using namespace googletasks;
 
+static bool addedIs(const Changes& c, const char* text, int due = 0) {
+  return c.added.size() == 1 && c.added[0].text == text && c.added[0].due == due;
+}
+
 int main() {
   const std::vector<Task> base{{"a", "Mua sữa"}, {"b", "Gọi mẹ"}, {"c", "Mua sữa"}};
   const std::string doc = documentOf(base);
@@ -23,10 +27,18 @@ int main() {
   assert(c.done == std::vector<std::string>{"a"});
   // Added, and added then ticked before any sync.
   c = changesSince(base, doc + "- [ ] Nộp thuế\n- [x] Xong rồi\n\n- [ ] \n");
-  assert(c.done.empty() && c.added == std::vector<std::string>{"Nộp thuế"});
+  assert(c.done.empty() && addedIs(c, "Nộp thuế"));
   // Edited.
   c = changesSince(base, "- [ ] Mua sữa\n- [ ] Gọi bố\n- [ ] Mua sữa\n");
-  assert(c.done == std::vector<std::string>{"b"} && c.added == std::vector<std::string>{"Gọi bố"});
+  assert(c.done == std::vector<std::string>{"b"} && addedIs(c, "Gọi bố"));
+
+  // Dated on the reader: a synced task moves, a new one is added with its day.
+  const std::vector<Task> dated{{"a", "Mua sữa", 7, true}, {"b", "Gọi mẹ", 5}, {"", "Nộp thuế", 9}};
+  c = changesSince(dated, "- [ ] Mua sữa\n- [ ] Gọi mẹ\n- [ ] Nộp thuế\n");
+  assert(c.done.empty() && addedIs(c, "Nộp thuế", 9) && c.moved.size() == 1 && c.moved[0].id == "a");
+  c = changesSince(dated, "- [x] Mua sữa\n- [ ] Gọi mẹ\n- [x] Nộp thuế\n");
+  assert(c.done == std::vector<std::string>{"a"} && c.added.empty() && c.moved.empty());
+  assert((knownOf(dated, "- [x] Gọi mẹ\n- [ ] Khác\n- [ ] Mua sữa\n- [ ] Mua sữa\n") == std::vector<int>{1, -1, 0, -1}));
 
   assert(oneLine("  a\r\n\t b  ") == "a b");
   std::string longText;

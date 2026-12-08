@@ -7,12 +7,14 @@
 #include <Logging.h>
 #include <Memory.h>
 
+#include <cstdio>
 #include <ctime>
 
 #include "../Shelf.h"
 #include "../reading/ReadingStatsStore.h"
 #include "../ui/PixelMenuTheme.h"
 #include "../ui/Rotation.h"
+#include "activities/util/KeyboardEntryActivity.h"
 #include "components/SideButtonNavigation.h"
 #include "util/PersonalDays.h"
 namespace fui = freeink::ui;
@@ -31,6 +33,48 @@ std::unique_ptr<Activity> ToolsActivity::clock(GfxRenderer& r, MappedInputManage
 }
 std::unique_ptr<Activity> ToolsActivity::counter(GfxRenderer& r, MappedInputManager& i) {
   return create(r, i, toolsui::Kind::Counter);
+}
+std::unique_ptr<Activity> ToolsActivity::pickDay(GfxRenderer& r, MappedInputManager& i, const std::string& title) {
+  auto app = makeUniqueNoThrow<ToolsActivity>(r, i, toolsui::Kind::Calendar);
+  if (!app) return nullptr;
+  app->model.picking = true;
+  app->model.title = title;
+  return app;
+}
+void ToolsActivity::leave() {
+  if (model.week) {
+    action(toolsui::Month);
+  } else if (model.picking) {
+    ActivityResult result;
+    result.isCancelled = true;
+    setResult(std::move(result));
+    finish();
+  } else {
+    shelf::leave(renderer, mappedInput);
+  }
+}
+void ToolsActivity::picked(int day) {
+  setResult(IntervalResult{uint32_t(day)});
+  finish();
+}
+void ToolsActivity::askTask() {
+  const auto date = readingstats::dateFromDay(model.selected);
+  char title[40];
+  std::snprintf(title, sizeof(title), "%s %d/%d", tr(STR_ADD_TASK), date.day, date.month);
+  auto keyboard = makeUniqueNoThrow<KeyboardEntryActivity>(renderer, mappedInput, title, "", 200);
+  if (!keyboard) {
+    LOG_ERR("TOOLS", "OOM: keyboard");
+    return;
+  }
+  startActivityForResult(std::move(keyboard), [this](const ActivityResult& result) {
+    ready = false;
+    if (!result.isCancelled) {
+      const std::string text = googletasks::oneLine(std::get<KeyboardResult>(result.data).text);
+      if (!text.empty()) googlesync::addTask(text, model.selected, model.message);
+      loadGoogle();
+    }
+    requestUpdate();
+  });
 }
 void ToolsActivity::onEnter() {
   Activity::onEnter();
@@ -72,8 +116,43 @@ void ToolsActivity::loadPersonalDays() {
 void ToolsActivity::loadGoogle() {
   model.google = googlesync::configured();
   events = googlesync::events(0, INT32_MAX);
-  dueTasks = googlesync::tasks();
+  dueTasks = googlesync::openTasks();
   fillAgenda();
+}
+static std::string eventText(const googlesync::Event& e) {
+  char when[32] = "";
+  if (e.start != 0 || e.end < 1440)
+    std::snprintf(when, sizeof(when), e.end >= 1440 ? "%02d:%02d  " : "%02d:%02d-%02d:%02d  ", e.start / 60,
+                  e.start % 60, e.end / 60, e.end % 60);
+  return when + e.title;
+}
+// What is overdue, then each of the next seven days with something on.
+void ToolsActivity::fillWeek() {
+  model.agenda.clear();
+  const auto heading = [this](const std::string& text) { model.agenda.push_back({text, false, true}); };
+  for (const auto& t : dueTasks) {
+    if (!t.due || t.due >= model.today) continue;
+    if (model.agenda.empty()) heading("Overdue");
+    const auto date = readingstats::dateFromDay(t.due);
+    model.agenda.push_back({std::to_string(date.day) + "/" + std::to_string(date.month) + "  " + t.text, true});
+  }
+  static constexpr const char* kDays[] = {"Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"};
+  for (int day = model.today; day < model.today + 7; ++day) {
+    const auto date = readingstats::dateFromDay(day), after = readingstats::dateFromDay(day + 1);
+    const char* name = personaldays::nameOf(model.personal, model.personalCount,
+                                            lunar::fromSolar(date.year, date.month, date.day),
+                                            lunar::fromSolar(after.year, after.month, after.day), date.month, date.day);
+    const size_t before = model.agenda.size();
+    heading(std::string(day == model.today       ? "Today"
+                        : day == model.today + 1 ? "Tomorrow"
+                                                 : kDays[readingstats::weekday(day)]) +
+            " " + std::to_string(date.day) + "/" + std::to_string(date.month) + (name ? std::string(" · ") + name : ""));
+    for (const auto& e : events)
+      if (e.day == day) model.agenda.push_back({eventText(e)});
+    for (const auto& t : dueTasks)
+      if (t.due == day) model.agenda.push_back({t.text, true});
+    if (!name && model.agenda.size() == before + 1) model.agenda.pop_back();
+  }
 }
 // For the month and the day now chosen.
 void ToolsActivity::fillAgenda() {
@@ -86,15 +165,11 @@ void ToolsActivity::fillAgenda() {
     return day == model.selected;
   };
   for (const auto& e : events) {
-    if (!mark(e.day)) continue;
-    char when[32] = "";
-    if (e.start != 0 || e.end < 1440)
-      std::snprintf(when, sizeof(when), e.end >= 1440 ? "%02d:%02d  " : "%02d:%02d-%02d:%02d  ", e.start / 60,
-                    e.start % 60, e.end / 60, e.end % 60);
-    model.agenda.push_back({when + e.title, false});
+    if (mark(e.day)) model.agenda.push_back({eventText(e)});
   }
   for (const auto& t : dueTasks)
     if (t.due && mark(t.due)) model.agenda.push_back({t.text, true});
+  if (model.week) fillWeek();
 }
 void ToolsActivity::onExit() {
   persist();
@@ -123,6 +198,13 @@ void ToolsActivity::updateTime(bool resetMonth) {
 }
 void ToolsActivity::action(fui::ActionId a, int value) {
   using namespace toolsui;
+  // The same keys turn the pages of the seven days.
+  if (model.week && (a == Previous || a == Next)) {
+    model.agendaPage += a == Next ? 1 : -1;
+    ready = false;
+    requestUpdate();
+    return;
+  }
   if (a && a != MoreAgenda) {
     model.message.clear();
     model.agendaPage = 0;
@@ -132,6 +214,19 @@ void ToolsActivity::action(fui::ActionId a, int value) {
       syncPending = true;
       model.message = "Syncing with Google...";
       break;
+    case AddTask:
+      askTask();
+      return;
+    case Week:
+    case Month:
+      model.week = a == Week;
+      break;
+    case Tomorrow:
+      picked(model.today + 1);
+      return;
+    case NoDay:
+      picked(0);
+      return;
     case MoreAgenda:
       ++model.agendaPage;
       break;
@@ -144,12 +239,20 @@ void ToolsActivity::action(fui::ActionId a, int value) {
       break;
     }
     case Today:
+      if (model.picking) {
+        picked(model.today);
+        return;
+      }
       updateTime(true);
       model.selected = model.today;
       break;
     case SelectDay:
       if (value < 1 || value > readingstats::daysInMonth(model.year, model.month)) return;
       model.selected = readingstats::dayIndex({model.year, model.month, value});
+      if (model.picking) {
+        picked(model.selected);
+        return;
+      }
       break;
     case HourFormat:
       state.twelveHour = !state.twelveHour;
@@ -170,6 +273,7 @@ void ToolsActivity::action(fui::ActionId a, int value) {
       persist();
       break;
     case Rotate:
+      model.week = false;
       state.orientation =
           rotation::toggle(int(renderer.getOrientation()), originalOrientation, SETTINGS.rotationDirection != 0);
       renderer.setOrientation(static_cast<GfxRenderer::Orientation>(state.orientation));
@@ -294,7 +398,7 @@ void ToolsActivity::loop() {
       return;
     }
     persist();
-    shelf::leave(renderer, mappedInput);
+    leave();
     return;
   }
   if (dirty && uint32_t(millis() - touched) > (model.failed ? 10000u : 800u)) {

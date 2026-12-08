@@ -85,20 +85,46 @@ void agenda(toybox::Screen& s, const Model& m, fui::Rect r) {
     if (m.google) dashboard::prose(s, fui::makeRect(r.x, r.y, r.width, row), tr(STR_GOOGLE_NOTHING));
     return;
   }
-  const int page = count > fit ? std::max(1, fit - 1) : fit, pages = (count + page - 1) / page;
-  const int first = m.agendaPage % pages * page;
+  const int size = count > fit ? std::max(2, fit - 1) : fit;
+  // A heading never ends a page.
+  std::vector<int> starts{0};
+  for (int end = size; end < count; end = starts.back() + size) {
+    if (m.agenda[end - 1].heading) --end;
+    starts.push_back(end);
+  }
+  const int pages = int(starts.size()), page = (m.agendaPage % pages + pages) % pages;
   int y = r.y;
-  for (int n = first; n < std::min(count, first + page); ++n, y += row) {
-    const int indent = m.agenda[n].task ? 34 : 0;
+  for (int n = starts[page]; n < (page + 1 < pages ? starts[page + 1] : count); ++n, y += row) {
+    const auto& item = m.agenda[n];
+    if (item.heading) {
+      pixelui::text(s.target(), fui::makeRect(r.x + 4, y + 4, r.width - 8, row - 8), item.text.c_str(), 0,
+                    fui::Color::Black, fui::TextAlign::Left);
+      s.target().fill(fui::makeRect(r.x, y + row - 4, r.width, 2), ink);
+      continue;
+    }
+    const int indent = item.task ? 34 : 0;
     if (indent) s.target().stroke(fui::makeRect(r.x + 4, y + 8, 20, 20), ink, 2, 4);
-    dashboard::prose(s, fui::makeRect(r.x + 4 + indent, y, r.width - 8 - indent, row), m.agenda[n].text.c_str(),
+    dashboard::prose(s, fui::makeRect(r.x + 4 + indent, y, r.width - 8 - indent, row), item.text.c_str(),
                      fui::TextAlign::Left);
   }
   if (pages == 1) return;
   char more[40];
-  std::snprintf(more, sizeof(more), tr(STR_GOOGLE_MORE), m.agendaPage % pages + 1, pages);
-  dashboard::prose(s, fui::makeRect(r.x, r.y + page * row, r.width, row), more);
+  std::snprintf(more, sizeof(more), tr(STR_GOOGLE_MORE), page + 1, pages);
+  dashboard::prose(s, fui::makeRect(r.x, r.y + size * row, r.width, row), more);
   dashboard::hit(s, r, MoreAgenda);
+}
+void rotateButton(toybox::Screen& s, const Model& m, fui::Rect r) {
+  dashboard::frame(s, r);
+  dashboard::icon(s, r.inset(fui::Insets{9, 9, 9, 9}), m.rotateRight ? extra_rotate_cw_32 : extra_rotate_ccw_32);
+  dashboard::hit(s, r, Rotate);
+}
+void week(toybox::Screen& s, const Model& m, Work& w, fui::Rect body) {
+  constexpr int h = 48, gap = 8;
+  agenda(s, m, fui::makeRect(body.x, body.y, body.width, body.height - h - gap));
+  const int y = body.bottom() - h, half = (body.width - h - 2 * gap) / 2;
+  button(s, w, fui::makeRect(body.x, y, half, h), tr(STR_CALENDAR_MONTH), Month);
+  button(s, w, fui::makeRect(body.x + half + gap, y, half, h), tr(STR_GOOGLE_SYNC), Sync);
+  rotateButton(s, m, fui::makeRect(body.right() - h, y, h, h));
 }
 void calendar(toybox::Screen& s, const Model& m, Work& w, fui::Rect body) {
   const bool wide = body.width > body.height;
@@ -175,6 +201,15 @@ void calendar(toybox::Screen& s, const Model& m, Work& w, fui::Rect body) {
     text(s, fui::makeRect(r.x, r.y + r.height / 2, r.width, r.height / 2), moonText, r.height >= 56 ? 0 : 3);
   };
   const int y = grid.bottom() + gap;
+  if (m.picking) {
+    const int third = (body.width - 2 * gap) / 3, at = body.bottom() - rotateH;
+    dashboard::prose(s, fui::makeRect(body.x, y, body.width, wide ? rotateH : 64), m.title.c_str(),
+                     fui::TextAlign::Center, wide ? 1 : 2);
+    button(s, w, fui::makeRect(body.x, at, third, rotateH), tr(STR_TODAY), Today);
+    button(s, w, fui::makeRect(body.x + third + gap, at, third, rotateH), tr(STR_DAY_TOMORROW), Tomorrow);
+    button(s, w, fui::makeRect(body.right() - third, at, third, rotateH), tr(STR_DAY_NONE), NoDay);
+    return;
+  }
   if (wide) {
     const int side = body.width * 22 / 100;
     button(s, w, fui::makeRect(body.x, y, side, rotateH), tr(STR_TODAY), Today);
@@ -188,21 +223,20 @@ void calendar(toybox::Screen& s, const Model& m, Work& w, fui::Rect body) {
   const int buttons = body.bottom() - rotateH;
   dateLines(fui::makeRect(body.x, y - 2, body.width, 56));
   agenda(s, m, fui::makeRect(body.x, y + 58, body.width, buttons - gap - y - 58));
-  // Today, Sync when there is a link, the first day of the week, and Rotate.
-  const int week = 168, small = (body.width - rotateH - week - gap * (m.google ? 3 : 2)) / (m.google ? 2 : 1);
-  int x = body.x;
-  button(s, w, fui::makeRect(x, buttons, small, rotateH), tr(STR_TODAY), Today);
-  x += small + gap;
-  if (m.google) {
-    button(s, w, fui::makeRect(x, buttons, small, rotateH), tr(STR_GOOGLE_SYNC), Sync);
-    x += small + gap;
+  // With Google, the first day of the week is set in the sideways calendar only.
+  struct Item {
+    const char* label;
+    fui::ActionId action;
+  };
+  const Item google[] = {
+      {tr(STR_TODAY), Today}, {tr(STR_ADD), AddTask}, {tr(STR_CALENDAR_7_DAYS), Week}, {tr(STR_GOOGLE_SYNC), Sync}};
+  const Item plain[] = {{tr(STR_TODAY), Today}, {m.sunday ? tr(STR_WEEK_SUNDAY) : tr(STR_WEEK_MONDAY), WeekStart}};
+  const int count = m.google ? 4 : 2, width = (body.width - rotateH - gap * count) / count;
+  for (int n = 0; n < count; ++n) {
+    const Item& item = m.google ? google[n] : plain[n];
+    button(s, w, fui::makeRect(body.x + n * (width + gap), buttons, width, rotateH), item.label, item.action);
   }
-  button(s, w, fui::makeRect(x, buttons, week, rotateH), m.sunday ? tr(STR_WEEK_SUNDAY) : tr(STR_WEEK_MONDAY),
-         WeekStart);
-  const auto turn = fui::makeRect(body.right() - rotateH, buttons, rotateH, rotateH);
-  dashboard::frame(s, turn);
-  dashboard::icon(s, turn.inset(fui::Insets{9, 9, 9, 9}), m.rotateRight ? extra_rotate_cw_32 : extra_rotate_ccw_32);
-  dashboard::hit(s, turn, Rotate);
+  rotateButton(s, m, fui::makeRect(body.right() - rotateH, buttons, rotateH, rotateH));
 }
 void face(toybox::Screen& s, fui::Rect box, const Model& m) {
   const int size = std::min(int(box.width), int(box.height)), cx = box.x + box.width / 2, cy = box.y + box.height / 2,
@@ -327,7 +361,9 @@ void build(toybox::Screen& s, const Model& m, Work& w) {
   pixelui::begin(s);
   pixelui::Header header;
   header.back = true;
-  header.title = m.kind == Kind::Calendar ? tr(STR_CALENDAR_APP)
+  header.title = m.picking                  ? tr(STR_DAY_DUE)
+                 : m.week                   ? tr(STR_CALENDAR_WEEK)
+                 : m.kind == Kind::Calendar ? tr(STR_CALENDAR_APP)
                  : m.kind == Kind::Clock  ? tr(STR_CLOCK)
                                           : tr(STR_COUNTER_APP);
   pixelui::header(s, header);
@@ -340,7 +376,10 @@ void build(toybox::Screen& s, const Model& m, Work& w) {
   }
   switch (m.kind) {
     case Kind::Calendar:
-      calendar(s, m, w, body);
+      if (m.week)
+        week(s, m, w, body);
+      else
+        calendar(s, m, w, body);
       break;
     case Kind::Clock:
       clock(s, m, w, body);

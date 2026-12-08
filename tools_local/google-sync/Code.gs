@@ -24,8 +24,8 @@ function doPost(e) {
 }
 
 function sync(request) {
-  applyChanges(request.done || [], request.added || []);
-  return {v: 1, rev: 2, events: events(), tasks: openTasks().slice(0, MAX_TASKS).map(t => [t.id, t.title, t.due === NO_DUE ? '' : t.due.slice(0, 10)])};
+  applyChanges(request.done || [], request.added || [], request.addedDue || [], request.moved || []);
+  return {v: 1, rev: 3, events: events(), tasks: openTasks().slice(0, MAX_TASKS).map(t => [t.id, t.title, t.due === NO_DUE ? '' : t.due.slice(0, 10)])};
 }
 
 function clip(text, max) {
@@ -85,21 +85,39 @@ function openTasks() {
   return out.map((t, n) => [t, n]).sort((a, b) => a[0].due < b[0].due ? -1 : a[0].due > b[0].due ? 1 : a[1] - b[1]).map(x => x[0]);
 }
 
-function applyChanges(done, added) {
-  for (const id of done) {
-    const [list, task] = String(id).split('/');
-    try {
-      Tasks.Tasks.patch({status: 'completed'}, list, task);
-    } catch (err) {
-      // Đã xoá ở nơi khác, hoặc mã cũ, thì bỏ qua; lỗi khác phải báo, để máy gửi lại.
-      if (!/not found|invalid|404/i.test(String(err))) throw err;
-    }
+// Đã xoá ở nơi khác, hoặc mã cũ, thì bỏ qua; lỗi khác phải báo, để máy gửi lại.
+function change(id, edit) {
+  const [list, task] = String(id).split('/');
+  try {
+    edit(list, task);
+  } catch (err) {
+    if (!/not found|invalid|404/i.test(String(err))) throw err;
   }
+}
+
+function dueOf(day) {
+  return day + 'T00:00:00.000Z';
+}
+
+function setDue(list, task, day) {
+  if (day) {
+    Tasks.Tasks.patch({due: dueOf(day)}, list, task);
+    return;
+  }
+  const now = Tasks.Tasks.get(list, task);
+  delete now.due;
+  Tasks.Tasks.update(now, list, task);
+}
+
+function applyChanges(done, added, addedDue, moved) {
+  for (const id of done) change(id, (list, task) => Tasks.Tasks.patch({status: 'completed'}, list, task));
+  for (const [id, day] of moved) change(id, (list, task) => setDue(list, task, day));
   if (!added.length) return;
   // Máy gửi lại khi không nhận được trả lời: không thêm việc đang có sẵn.
   const have = new Set(openTasks().map(t => t.title));
-  for (const text of added) {
-    const title = clip(text, 200);
-    if (title && !have.has(clip(title, 120))) Tasks.Tasks.insert({title: title}, '@default');
+  for (let n = 0; n < added.length; n++) {
+    const title = clip(added[n], 200), task = {title: title};
+    if (addedDue[n]) task.due = dueOf(addedDue[n]);
+    if (title && !have.has(clip(title, 120))) Tasks.Tasks.insert(task, '@default');
   }
 }

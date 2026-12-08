@@ -32,6 +32,7 @@ enum : fui::ActionId {
   ActionShowAsleep = 353,
   ActionDismiss = 349,
   ActionSync = 390,
+  ActionDue = 391,
 };
 
 // --- The deck ------------------------------------------------------------
@@ -81,7 +82,7 @@ struct Task {
 
 struct NoteModel {
   bool todo = false, freeTasks = false;
-  bool canSync = false;
+  bool canSync = false;  // and can give tasks a due day
   const char* syncText = "";  // how the last sync went
   const char* title = "";
   // A page is the same rows without tick boxes: text you keep, not things to

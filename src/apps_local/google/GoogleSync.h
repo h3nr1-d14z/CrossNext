@@ -22,8 +22,13 @@ bool due(int64_t now, bool unattended);
 // Needs a connection. True when there is something new to draw.
 bool run(int64_t now, const std::function<bool()>& shouldAbort);
 std::vector<Event> events(int fromDay, int toDay);
-// Open tasks with their due days, as of the last sync.
+// See googletasks::knownOf.
 std::vector<googletasks::Task> tasks();
+// The open lines of the list, with their due days.
+std::vector<googletasks::Task> openTasks();
+// Sets the due day (0 for none) of a drawn line of the list. Sent at the next sync.
+bool setDue(const std::string& doc, size_t row, int due);
+bool addTask(const std::string& text, int due, std::string& message);
 // "Fri 11/12", or for the sleep screen "11/12".
 std::string dueLabel(int due, int today, bool sleepScreen);
 // For a Sync button: joins the last network if need be, syncs, and leaves the

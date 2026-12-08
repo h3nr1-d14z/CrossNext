@@ -213,7 +213,8 @@ struct OpenTask {
 };
 std::vector<OpenTask> openTasks() {
   std::vector<OpenTask> out;
-  auto synced = googlesync::tasks();
+  for (auto& task : googlesync::openTasks()) out.push_back({std::move(task.text), task.due});
+  const bool google = googlesync::configured();
   notes::Library library;
   library.filterTasks(true);
   library.scan();
@@ -222,12 +223,9 @@ std::vector<OpenTask> openTasks() {
     if (!library.load(name, doc)) return;
     const auto lines = notes::parse(doc);
     for (const size_t i : notes::drawnLines(doc, lines))
-      if (lines[i].isTask && !lines[i].checked) {
-        const std::string text = notes::textOf(doc, lines[i]);
-        out.push_back({text, name == notes::kFreeTasksName ? googletasks::takeDue(synced, text) : 0});
-      }
+      if (lines[i].isTask && !lines[i].checked) out.push_back({notes::textOf(doc, lines[i])});
   };
-  collect(notes::kFreeTasksName);
+  if (!google) collect(notes::kFreeTasksName);
   for (const auto& entry : library.entries()) collect(entry.name);
   return out;
 }

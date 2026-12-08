@@ -34,13 +34,14 @@ constexpr const char* kHost = "https://script.google.com/";
 constexpr size_t kMaxState = 64 * 1024, kMaxAnswer = 64 * 1024;
 // Library::load() stops at 16 KB. A list cut short would read as tasks done.
 constexpr size_t kMaxList = 12 * 1024, kFullList = 16 * 1024;
+constexpr int kScript = 3;  // the revision of Code.gs this version wants
 enum Failure { NoAnswer = 1, NotJson = 2, ScriptError = 3, BadAddress = 4, TooLong = 5 };
 
 struct State {
   int64_t synced = 0, tried = 0;
   std::string problem;
-  int script = 1;  // revision of Code.gs
-  std::vector<googletasks::Task> tasks;  // as of the last sync
+  int script = 1;                         // revision of Code.gs
+  std::vector<googletasks::Task> tasks;  // as of the last sync, then those dated here since
 };
 
 State load() {
@@ -55,11 +56,11 @@ State load() {
   s.script = doc["script"] | 1;
   s.tried = doc["tried"] | int64_t(0);
   s.problem = doc["problem"] | "";
-  for (JsonArrayConst t : doc["tasks"].as<JsonArrayConst>()) s.tasks.push_back({t[0] | "", t[1] | "", t[2] | 0});
+  for (JsonArrayConst t : doc["tasks"].as<JsonArrayConst>()) s.tasks.push_back({t[0] | "", t[1] | "", t[2] | 0, t[3] | false});
   return s;
 }
 
-void save(const State& s) {
+bool save(const State& s) {
   JsonDocument doc;
   doc["synced"] = s.synced;
   doc["tried"] = s.tried;
@@ -71,10 +72,13 @@ void save(const State& s) {
     row.add(t.id);
     row.add(t.text);
     row.add(t.due);
+    row.add(t.moved);
   }
   std::string text;
   serializeJson(doc, text);
-  if (!Storage.writeFile(kState, text.c_str())) LOG_ERR("GSYNC", "could not write %s", kState);
+  if (Storage.writeFile(kState, text.c_str())) return true;
+  LOG_ERR("GSYNC", "could not write %s", kState);
+  return false;
 }
 
 // False when the list cannot be trusted whole. A missing list is not a finished
@@ -141,6 +145,14 @@ int dayOf(const char* date) {
   return std::sscanf(date, "%d-%d-%d", &y, &m, &d) == 3 ? readingstats::dayIndex({y, m, d}) : 0;
 }
 
+std::string dateOf(int day) {
+  if (!day) return {};
+  const auto date = readingstats::dateFromDay(day);
+  char text[40];
+  std::snprintf(text, sizeof(text), "%04d-%02d-%02d", date.year, date.month, date.day);
+  return text;
+}
+
 // 0 when the state and the list on the card are up to date.
 int sync(State& s, int64_t now, int& detail, std::string& message, const std::function<bool()>& shouldAbort) {
   const std::string url = address();
@@ -152,7 +164,17 @@ int sync(State& s, int64_t now, int& detail, std::string& message, const std::fu
   auto done = request["done"].to<JsonArray>();
   for (const auto& id : changes.done) done.add(id);
   auto added = request["added"].to<JsonArray>();
-  for (const auto& text : changes.added) added.add(text);
+  auto addedDue = request["addedDue"].to<JsonArray>();
+  for (const auto& task : changes.added) {
+    added.add(task.text);
+    addedDue.add(dateOf(task.due));
+  }
+  auto moved = request["moved"].to<JsonArray>();
+  for (const auto& task : changes.moved) {
+    auto row = moved.add<JsonArray>();
+    row.add(task.id);
+    row.add(dateOf(task.due));
+  }
   std::string body, answer;
   serializeJson(request, body);
   const int status = post(url, body, answer, detail, shouldAbort);
@@ -180,6 +202,15 @@ int sync(State& s, int64_t now, int& detail, std::string& message, const std::fu
     size += task.text.size() + 7;
     if (size > kMaxList) break;
     if (!task.id.empty() && !task.text.empty()) next.tasks.push_back(std::move(task));
+  }
+  // An older script ignores due days: keep them for when it is updated.
+  if (next.script < kScript) {
+    for (auto& task : next.tasks) {
+      for (const auto& m : changes.moved)
+        if (m.id == task.id) task.due = m.due, task.moved = true;
+      for (auto& a : changes.added)
+        if (a.due && a.text == task.text) task.due = a.due, task.moved = true, a.due = 0;
+    }
   }
   // The list first. With only the new state written, a task just fetched would
   // be missing from the list and be reported as done.
@@ -213,7 +244,9 @@ bool due(int64_t now, bool unattended) {
   // Unattended wakes are three hours apart, give or take the sleep timer.
   if (older(s.synced, unattended ? 150 : 30)) return true;
   googletasks::Changes changes;
-  return localChanges(s, changes) && !changes.empty();
+  if (!localChanges(s, changes)) return false;
+  if (s.script < kScript) changes.moved.clear();
+  return !changes.empty();
 }
 
 bool run(int64_t now, const std::function<bool()>& shouldAbort) {
@@ -255,6 +288,63 @@ std::vector<Event> events(int fromDay, int toDay) {
 
 std::vector<googletasks::Task> tasks() { return configured() ? load().tasks : std::vector<googletasks::Task>(); }
 
+std::vector<googletasks::Task> openTasks() {
+  std::vector<googletasks::Task> out;
+  notes::Library library;
+  std::string doc;
+  if (!configured() || !library.load(notes::kFreeTasksName, doc)) return out;
+  const auto known = load().tasks;
+  const auto match = googletasks::knownOf(known, doc);
+  const auto lines = notes::parse(doc);
+  size_t row = 0;
+  for (const size_t n : notes::drawnLines(doc, lines)) {
+    const int at = match[row++];
+    if (!lines[n].checked) out.push_back({"", notes::textOf(doc, lines[n]), at < 0 ? 0 : known[at].due});
+  }
+  return out;
+}
+
+bool setDue(const std::string& doc, size_t row, int due) {
+  State s = load();
+  const auto match = googletasks::knownOf(s.tasks, doc);
+  const auto lines = notes::parse(doc);
+  const auto drawn = notes::drawnLines(doc, lines);
+  if (row >= drawn.size()) return false;
+  std::vector<bool> used(s.tasks.size(), false);
+  for (const int at : match)
+    if (at >= 0) used[at] = true;
+  if (match[row] >= 0) {
+    auto& task = s.tasks[match[row]];
+    task.moved = task.moved || task.due != due;
+    task.due = due;
+  }
+  // Those dated here and gone from the list since would date a later namesake.
+  std::vector<googletasks::Task> kept;
+  for (size_t n = 0; n < s.tasks.size(); ++n)
+    if (used[n] || !s.tasks[n].id.empty()) kept.push_back(std::move(s.tasks[n]));
+  if (match[row] < 0) kept.push_back({"", googletasks::oneLine(notes::textOf(doc, lines[drawn[row]])), due});
+  s.tasks = std::move(kept);
+  return save(s);
+}
+
+bool addTask(const std::string& text, int due, std::string& message) {
+  notes::Library library;
+  std::string doc;
+  message = "Could not save the task";
+  if (!library.load(notes::kFreeTasksName, doc) && Storage.exists(kList)) return false;
+  if (doc.size() + text.size() + 8 >= kFullList) return false;
+  if (!doc.empty() && doc.back() != '\n') doc += '\n';
+  doc += "- [ ] " + googletasks::oneLine(text) + "\n";
+  if (!Storage.ensureDirectoryExists("/notes") || !library.save(notes::kFreeTasksName, doc, message)) return false;
+  const auto lines = notes::parse(doc);
+  if (!setDue(doc, notes::drawnLines(doc, lines).size() - 1, due)) {
+    message = "Added, but without its date";
+    return false;
+  }
+  message = "Added. Sends at the next sync";
+  return true;
+}
+
 std::string dueLabel(int due, int today, bool sleepScreen) {
   if (!due) return {};
   if (due == today) return sleepScreen ? "hôm nay" : "Today";
@@ -289,7 +379,7 @@ bool syncNow(std::string& message) {
     const time_t at = now;
     localtime_r(&at, &local);
     char text[64];
-    std::snprintf(text, sizeof(text), s.script < 2 ? "Synced. Update the Google script for more" : "Synced at %02d:%02d",
+    std::snprintf(text, sizeof(text), s.script < kScript ? "Synced. Update the Google script for more" : "Synced at %02d:%02d",
                   local.tm_hour, local.tm_min);
     message = ok ? text : s.tried == now && !s.problem.empty() ? s.problem : "Sync stopped";
   } else {

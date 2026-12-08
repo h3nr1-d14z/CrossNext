@@ -19,3 +19,4 @@ Cách đồng bộ:
 - Máy đồng bộ khi vào màn hình chờ Today (cách lần trước ít nhất 30 phút, hoặc ngay khi có thay đổi trên máy) và tự đồng bộ mỗi 3 giờ từ 6:00.
 - Nút xoay ở đầu To Do List và nút **Sync** trong Calendar đồng bộ ngay.
 - Calendar có lịch từ một tháng trước đến ba tháng tới, kèm việc đến hạn trong ngày. Google chỉ cho lấy ngày đến hạn của việc, không có giờ.
+- Nút lịch ở mỗi việc trong To Do List đặt hoặc bỏ ngày đến hạn. **Add** trong Calendar thêm việc vào ngày đang chọn. Cả hai gửi lên Google ở lần đồng bộ sau.
