@@ -46,6 +46,12 @@ constexpr const char* kUrl =
     "http://api.open-meteo.com/v1/forecast?latitude=21.03&longitude=105.85"
     "&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max"
     "&timezone=Asia%2FBangkok&past_days=1&forecast_days=5";
+// US AQI by the hour, today and tomorrow, so the page can show the hour it is
+// painted in. A model: over a month it followed two of the city's stations well.
+constexpr const char* kAirUrl =
+    "http://air-quality-api.open-meteo.com/v1/air-quality?latitude=21.03&longitude=105.85"
+    "&hourly=us_aqi&timeformat=unixtime&timezone=Asia%2FBangkok&forecast_days=2";
+constexpr int kAirHours = 48;
 constexpr int64_t kStaleSeconds = 3 * 3600;
 constexpr int64_t kRetrySeconds = 10 * 60;
 constexpr int kMorningHour = 6;
@@ -63,6 +69,8 @@ struct Cache {
   Issue issue = Issue::None;
   Forecast days[kMaxForecast];
   int count = 0;
+  int64_t airFrom = 0;  // the first hour of air
+  std::vector<int> air;  // -1 for none
 };
 
 bool localNow(tm& out, time_t& now) {
@@ -144,6 +152,9 @@ Cache loadCache() {
     if (c.count == kMaxForecast) break;
     c.days[c.count++] = {d[0] | 0, d[1] | 0, d[2] | 0, d[3] | 0, d[4] | -1};
   }
+  c.airFrom = doc["airFrom"] | int64_t(0);
+  for (JsonVariantConst v : doc["air"].as<JsonArrayConst>()) c.air.push_back(v | -1);
+  if (doc["air"].isNull()) c.fetched = 0;  // saved before 1.11.0
   return c;
 }
 
@@ -158,6 +169,9 @@ void saveCache(const Cache& c) {
     auto d = days.add<JsonArray>();
     for (const int v : {c.days[n].day, c.days[n].code, c.days[n].low, c.days[n].high, c.days[n].rain}) d.add(v);
   }
+  doc["airFrom"] = c.airFrom;
+  auto air = doc["air"].to<JsonArray>();
+  for (const int v : c.air) air.add(v);
   std::string text;
   serializeJson(doc, text);
   if (!Storage.writeFile(kCache, text.c_str())) LOG_ERR("TODAY", "could not write %s", kCache);
@@ -205,6 +219,25 @@ bool parseForecast(const std::string& text, Cache& c) {
   std::copy(days, days + count, c.days);
   c.count = count;
   return true;
+}
+
+bool parseAir(const std::string& text, Cache& c) {
+  JsonDocument doc;
+  if (deserializeJson(doc, text)) return false;
+  const auto hourly = doc["hourly"];
+  const int64_t from = hourly["time"][0] | int64_t(0);
+  std::vector<int> air;
+  for (JsonVariantConst v : hourly["us_aqi"].as<JsonArrayConst>())
+    if (air.size() < kAirHours) air.push_back(v.isNull() ? -1 : rounded(v | 0.0f));
+  if (!from || air.empty()) return false;
+  c.airFrom = from;
+  c.air = std::move(air);
+  return true;
+}
+
+int airAt(const Cache& c, int64_t now) {
+  const int64_t hour = (now - c.airFrom) / 3600;
+  return now >= c.airFrom && hour < int64_t(c.air.size()) ? c.air[hour] : -1;
 }
 
 // What is still to do, the loose tasks first and then each list.
@@ -359,10 +392,24 @@ const char* issueText(Issue issue) {
   }
 }
 
-// Right-aligned, 84px of icon and then three lines: 190px in all.
-void drawWeatherToday(toybox::Screen& s, int left, int top, int width, const Forecast& now) {
+// Right-aligned, up from the bottom: the air, rain, temperatures and the sky.
+void drawWeatherToday(toybox::Screen& s, int left, int bottom, int width, const Forecast& now, int air) {
   char text[32];
-  skyIcon(s, left + width - 84, top, 84, weather::skyOf(now.code));
+  const bool mask = weather::needsMask(air);
+  int top = bottom - 188;
+  if (air >= 0) {
+    top -= 29;
+    std::snprintf(text, sizeof(text), "AQI %d %s", air, weather::airName(air));
+    if (mask) {
+      top -= 31;
+      const auto box = fui::makeRect(left, bottom - 28, width, 30);
+      s.target().fill(box, dashboard::ink, 6);
+      label(s, box, "Khẩu trang!", Small, fui::TextAlign::Center, fui::Color::White);
+    }
+    label(s, fui::makeRect(left, bottom - (mask ? 58 : 27), width, 28), text, Small, fui::TextAlign::Right);
+  }
+  const int icon = mask ? 56 : 84;  // a smaller sky makes room for the advice
+  skyIcon(s, left + width - icon, top + 84 - icon, icon, weather::skyOf(now.code));
   std::snprintf(text, sizeof(text), "%d°", now.high);
   label(s, fui::makeRect(left, top + 84, width, 48), text, Large, fui::TextAlign::Right);
   std::snprintf(text, sizeof(text), "thấp %d°", now.low);
@@ -588,7 +635,7 @@ static bool drawPage(GfxRenderer& renderer, bool withClock) {
   std::snprintf(text, sizeof(text), "%d/%d", moon.day, moon.month);
   label(screen, fui::makeRect(left, y + 28, column, 38), text, Strong, right);
   if (weatherNow) {
-    drawWeatherToday(screen, left, clockBottom - 188, column, *weatherNow);
+    drawWeatherToday(screen, left, clockBottom, column, *weatherNow, airAt(cache, now));
   } else {
     fui::TextStyle style;
     style.font = Small;
@@ -704,6 +751,10 @@ static bool refreshWeather(const std::function<bool()>& shouldAbort) {
     LOG_ERR("TODAY", "bad forecast (%u bytes)", unsigned(body.text.size()));
     return false;
   }
+  // Two days are kept, so one failure here goes unnoticed.
+  Body air;
+  if (!HttpDownloader::fetchMetadata(kAirUrl, air, {}, shouldAbort) || !parseAir(air.text, cache))
+    LOG_ERR("TODAY", "no air quality (%u bytes)", unsigned(air.text.size()));
   cache.fetched = std::time(nullptr);
   cache.issue = Issue::None;
   saveCache(cache);
