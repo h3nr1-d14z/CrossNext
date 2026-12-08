@@ -17,7 +17,9 @@
 
 namespace googlesync {
 namespace {
-constexpr const char* kConfig = "/google-sync.txt";
+// TextEdit and a hidden extension are easy ways to end up with the others.
+constexpr const char* kConfigs[] = {"/google-sync.txt", "/google-sync.txt.txt", "/google-sync.rtf",
+                                    "/google-sync.txt.rtf", "/google-sync"};
 constexpr const char* kState = "/.crosspoint/google.json";
 constexpr const char* kList = "/notes/.crossplay-free-tasks.md";
 constexpr const char* kHost = "https://script.google.com/";
@@ -83,15 +85,19 @@ bool localChanges(const State& s, googletasks::Changes& out) {
   return true;
 }
 
+// The web app's link, wherever it is in the file.
 std::string address() {
-  std::string text;
-  if (!Storage.readFileToString("GSYNC", kConfig, 512, text)) return {};
-  // Saved by some editors with a byte order mark in front.
-  if (text.compare(0, 3, "\xEF\xBB\xBF") == 0) text.erase(0, 3);
-  const size_t begin = text.find_first_not_of(" \t\r\n");
-  if (begin == std::string::npos) return {};
-  text = text.substr(begin, text.find_first_of(" \t\r\n", begin) - begin);
-  return text.compare(0, std::char_traits<char>::length(kHost), kHost) == 0 ? text : std::string();
+  for (const char* path : kConfigs) {
+    std::string text;
+    if (!Storage.exists(path) || !Storage.readFileToString("GSYNC", path, 8192, text)) continue;
+    for (size_t at = text.find(kHost); at != std::string::npos; at = text.find(kHost, at + 1)) {
+      const size_t stop = text.find_first_of(" \t\r\n\"\\{}", at);
+      const std::string link = text.substr(at, stop == std::string::npos ? stop : stop - at);
+      const size_t end = link.find("/exec");
+      if (end != std::string::npos) return link.substr(0, end + 5);
+    }
+  }
+  return {};
 }
 
 // The HTTP status, or 0 without one. `detail` is SecureClient::lastFailure.
@@ -181,13 +187,20 @@ int sync(State& s, int64_t now, int& detail, std::string& message, const std::fu
 }
 }  // namespace
 
-bool configured() { return Storage.exists(kConfig); }
+bool configured() {
+  for (const char* path : kConfigs)
+    if (Storage.exists(path)) return true;
+  return false;
+}
+
+bool waiting(int64_t now) { return configured() && now - load().synced > 86400; }
 
 bool due(int64_t now, bool unattended) {
-  if (!configured()) return false;
+  // Without a link there is nothing to connect for, or to hold off once it is fixed.
+  if (address().empty()) return false;
   const State s = load();
   const auto older = [now](int64_t then, int64_t minutes) { return then > now || now - then >= minutes * 60; };
-  if (!older(s.tried, 2)) return false;
+  if (!older(s.tried, 1)) return false;
   // Unattended wakes are three hours apart, give or take the sleep timer.
   if (older(s.synced, unattended ? 150 : 30)) return true;
   googletasks::Changes changes;
@@ -206,22 +219,23 @@ bool run(int64_t now, const std::function<bool()>& shouldAbort) {
     char text[200];
     if (failure == ScriptError)
       std::snprintf(text, sizeof(text), "Google: %.150s", message.c_str());
-    else if (failure == BadAddress)
-      std::snprintf(text, sizeof(text), "Google: sai link trong google-sync.txt");
     else
       std::snprintf(text, sizeof(text), "Google: lỗi đồng bộ %d/%d", failure, detail);
     s.problem = googletasks::oneLine(text);
   }
   save(s);
-  // A problem is drawn only when there is nothing recent to show instead.
-  return !failure || !problem(now).empty();
+  return !failure || waiting(now);
 }
 
 std::vector<Event> events() { return configured() ? load().events : std::vector<Event>(); }
 
-std::string problem(int64_t now) {
-  if (!configured()) return {};
+std::string status(int64_t now, const char* offline) {
+  if (!configured()) return "Google: thiếu google-sync.txt";
+  if (address().empty()) return "Google: cần link có đuôi /exec";
   const State s = load();
-  return now - s.synced > 86400 ? s.problem : std::string();
+  if (now - s.synced <= 86400)
+    return s.events.empty() && s.tasks.empty() ? "Google: chưa có lịch, việc nào" : "";
+  if (offline) return std::string("Google: ") + offline;
+  return s.problem.empty() ? "Google: đang chờ đồng bộ" : s.problem;
 }
 }  // namespace googlesync

@@ -320,6 +320,21 @@ const Forecast* forecastFor(const Cache& c, int day) {
   return nullptr;
 }
 
+const char* offlineText(Issue issue) {
+  switch (issue) {
+    case Issue::NoNetwork:
+      return "chưa lưu Wi-Fi nào";
+    case Issue::NotJoined:
+      return "không vào được Wi-Fi";
+    case Issue::LowBattery:
+      return "pin yếu, chưa đồng bộ";
+    case Issue::Stopped:
+      return "đã dừng đồng bộ";
+    default:
+      return nullptr;
+  }
+}
+
 const char* issueText(Issue issue) {
   switch (issue) {
     case Issue::NoNetwork:
@@ -520,7 +535,7 @@ static bool drawPage(GfxRenderer& renderer, bool withClock) {
   const int rule = clockBottom + 44;
   target.fill(fui::makeRect(kMargin, rule, width, 2), dashboard::ink);
   drawFooter(screen, rule + 4, height - 8, width, notice, occasionToday, cache, day, local.tm_hour * 60 + local.tm_min,
-             googlesync::problem(now));
+             googlesync::status(now, offlineText(cache.issue)));
 
   if (clock) {
     // Without the saved page the digits could never change: show the day instead.
@@ -586,8 +601,10 @@ bool refreshDue(bool unattended) {
   if (!enabled() || !localNow(local, now)) return false;
   const Cache cache = loadCache();
   if ((!unattended || local.tm_hour % 6 == 0) && due(cache, now)) return true;
-  // Not again right after failing to join the network.
-  return (!unattended || local.tm_hour % 3 == 0) && olderThan(cache.attempted, now, kRetrySeconds) &&
+  // Not again right after failing to join the network, but soon enough for
+  // someone setting it up.
+  return (!unattended || local.tm_hour % 3 == 0) &&
+         olderThan(cache.attempted, now, googlesync::waiting(now) ? 60 : kRetrySeconds) &&
          googlesync::due(now, unattended);
 }
 
@@ -599,10 +616,10 @@ void note(Issue issue, bool attempted) {
   saveCache(cache);
 }
 
-bool weatherMissing() {
+bool incomplete() {
   tm local{};
   time_t now = 0;
-  return localNow(local, now) && !forecastFor(loadCache(), dayOf(local));
+  return localNow(local, now) && (!forecastFor(loadCache(), dayOf(local)) || googlesync::waiting(now));
 }
 
 static bool refreshWeather(const std::function<bool()>& shouldAbort) {

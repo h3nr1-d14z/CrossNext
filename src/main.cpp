@@ -694,7 +694,7 @@ static void refreshTodayScreen(bool unattended) {
   const auto issue = fetchToday(changed);
   using today::Issue;
   today::note(issue, issue == Issue::NotJoined || issue == Issue::NotLoaded);
-  if (!changed && (issue == Issue::None || !today::weatherMissing())) return;
+  if (!changed && (issue == Issue::None || !today::incomplete())) return;
   if (today::draw(renderer)) renderer.displayBuffer(HalDisplay::HALF_REFRESH);
 }
 

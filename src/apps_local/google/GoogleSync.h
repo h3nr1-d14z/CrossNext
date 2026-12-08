@@ -1,7 +1,7 @@
 #pragma once
 // Google Calendar events and Google Tasks for the Today screen and To Do,
 // through the user's own Apps Script web app (tools_local/google-sync). Its
-// address, which is the only secret, is the one line in /google-sync.txt.
+// address, which is the only secret, is in /google-sync.txt.
 #include <cstdint>
 #include <functional>
 #include <string>
@@ -20,6 +20,9 @@ bool due(int64_t now, bool unattended);
 // Needs a connection. True when there is something new to draw.
 bool run(int64_t now, const std::function<bool()>& shouldAbort);
 std::vector<Event> events();
-// Why the last day brought no sync, or empty.
-std::string problem(int64_t now);
+// Set up, but not synced in the last day.
+bool waiting(int64_t now);
+// What to say when there is nothing from Google to show, or empty. `offline` is
+// why there was no connection, or null.
+std::string status(int64_t now, const char* offline);
 }  // namespace googlesync

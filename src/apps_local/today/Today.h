@@ -32,7 +32,8 @@ enum class Issue : uint8_t { None, NoNetwork, NotJoined, NotLoaded, LowBattery, 
 // `attempted` holds off the next try, so a place without Wi-Fi is not retried
 // on every sleep.
 void note(Issue issue, bool attempted);
-bool weatherMissing();
+// No weather, or nothing from Google: the page says why.
+bool incomplete();
 // Needs a connection. False when the weather did not load; `changed` is set when
 // there is something new to draw.
 bool refresh(const std::function<bool()>& shouldAbort, bool& changed);
