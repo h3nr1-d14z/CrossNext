@@ -23,6 +23,9 @@ class XtcReaderActivity final : public ReaderActivity {
   ReaderToolbarUi::Model overlayModel;
   int settingsTab = 0, settingsPage = 0;
   void renderPageSettings();
+  uint8_t autoTurn = 0;  // index into AUTO_TURN_SECONDS, 0 is off
+  uint32_t autoTurnPage = UINT32_MAX;
+  unsigned long autoTurnFrom = 0;
 
   enum class StatusBarOverlayPosition { Bottom, Top };
   struct StatusBarInfo {
@@ -51,6 +54,7 @@ class XtcReaderActivity final : public ReaderActivity {
   std::string getBookAuthor() const override { return xtc ? xtc->getAuthor() : ""; }
   std::string getBookThumbBmpPath() const override { return xtc ? xtc->getThumbBmpPath() : ""; }
   bool handleFormatInput() override;
+  bool preventAutoSleep() override { return autoTurn != 0; }
   bool hasReadingOverlay() const override { return pageSettings || ReaderActivity::hasReadingOverlay(); }
   void renderBook() override;
   void applyInitialOrientation() override;

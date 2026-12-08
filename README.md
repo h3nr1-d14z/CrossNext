@@ -24,6 +24,10 @@ Firmware riêng cho máy đọc sách **Xteink X4 Pro**: gọn nhẹ, chỉ gi�
 - Tự sang ngày lúc nửa đêm, tự lấy thời tiết lúc 6 giờ sáng qua Wi-Fi đã lưu
 - Bật ở **Settings → Display → Sleep Screen → Today**
 
+**Comics**
+- Đọc tiếp tập đang dở, tải 5 tập kế từ máy chủ truyện ở nhà, xoá tập đã đọc
+- Tự lật trang sau 5 đến 30 giây: vuốt từ mép dưới lên khi đang đọc `.xtch`
+
 **Tiện ích**: ghi chú, việc cần làm, đồng hồ, máy tính, bộ đếm, hình nền
 
 **Trò chơi**: cờ vua, cờ đam, cờ vây, Othello, Connect Four, Battleship, Sudoku, Minesweeper, Picross, Wordle, 2048, Solitaire, Hearts

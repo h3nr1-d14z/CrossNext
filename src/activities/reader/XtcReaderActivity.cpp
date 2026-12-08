@@ -23,9 +23,15 @@
 #include "util/NextBookFinder.h"
 #include "util/NextVolume.h"
 
+namespace {
+constexpr uint8_t AUTO_TURN_SECONDS[] = {0, 5, 8, 12, 20, 30};
+constexpr int MORE_ROWS = 3;  // refresh, auto turn, finish
+}  // namespace
+
 void XtcReaderActivity::openTextSettings() {
   ensureCompletionStatus();
   if (!xtc || isAtEndOfBook() || pageSettings) return;
+  autoTurn = 0;  // opening the sheet is how a hand stops it
   RenderLock lock;
   readingPace.pause();
   pageSettings = makeUniqueNoThrow<ReaderToolbarUi>(renderer);
@@ -54,12 +60,13 @@ void XtcReaderActivity::renderPageSettings() {
   text.contentsAvailable = !xtc->getChapters().empty();
   text.listContext = this;
   text.listPage = settingsPage;
-  text.listCount = settingsTab == 2 ? xtc->getChapters().size() : 2;
+  text.listCount = settingsTab == 2 ? xtc->getChapters().size() : MORE_ROWS;
   text.listLabel = [](const void* context, int n, char* out, size_t size) {
     const auto* self = static_cast<const XtcReaderActivity*>(context);
     std::snprintf(out, size, "%s",
                   self->settingsTab == 2 ? self->xtc->getChapters()[n].name.c_str()
                   : n == 0               ? tr(STR_REFRESH_FREQ)
+                  : n == 1               ? tr(STR_AUTO_TURN)
                                          : I18N.get(self->completionMenuLabelId()));
   };
   text.listCheck = [](const void* context, int n) {
@@ -71,6 +78,12 @@ void XtcReaderActivity::renderPageSettings() {
   text.listValue = [](const void* context, int n, char* out, size_t size) {
     const auto* self = static_cast<const XtcReaderActivity*>(context);
     if (self->settingsTab == 3 && n == 0) std::snprintf(out, size, "%s", self->overlayModel.text.refresh);
+    if (self->settingsTab == 3 && n == 1) {
+      if (self->autoTurn)
+        std::snprintf(out, size, "%u s", unsigned(AUTO_TURN_SECONDS[self->autoTurn]));
+      else
+        std::snprintf(out, size, "%s", tr(STR_STATE_OFF));
+    }
   };
   text.placement = I18N.get(positions[SETTINGS.xtcStatusBarMode % 3]);
   text.refresh = I18N.get(refresh[SETTINGS.refreshFrequency % CrossPointSettings::REFRESH_FREQUENCY_COUNT]);
@@ -121,6 +134,7 @@ bool XtcReaderActivity::handleFormatInput() {
   }
 
   if (pageSettings) {
+    autoTurnFrom = millis();
     const auto routed = pageSettings->route(mappedInput);
     int swipeStep = 0;
     if (settingsTab == 2 || settingsTab == 3) {
@@ -156,7 +170,7 @@ bool XtcReaderActivity::handleFormatInput() {
       return true;
     }
     if (routed.event == ReaderToolbarUi::Event::Row || swipeStep) {
-      if (!swipeStep && settingsTab == 3 && routed.value == readertext::MorePick + 1) {
+      if (!swipeStep && settingsTab == 3 && routed.value == readertext::MorePick + MORE_ROWS - 1) {
         {
           RenderLock lock;
           pageSettings.reset();
@@ -168,7 +182,7 @@ bool XtcReaderActivity::handleFormatInput() {
         RenderLock lock;
         int control = routed.value;
         if (swipeStep || control == readertext::SheetPrevious || control == readertext::SheetNext) {
-          const int count = settingsTab == 2 ? xtc->getChapters().size() : 2;
+          const int count = settingsTab == 2 ? xtc->getChapters().size() : MORE_ROWS;
           const int capacity = readertext::sheetRowsPerPage(pageSettings->uiTarget.deviceContext(), true);
           const int step = swipeStep ? swipeStep : (control == readertext::SheetNext ? 1 : -1);
           const int page = std::clamp(settingsPage + step, 0, std::max(0, (count - 1) / capacity));
@@ -187,6 +201,13 @@ bool XtcReaderActivity::handleFormatInput() {
             pageSettings.reset();
             requestUpdate();
           }
+          return true;
+        }
+        if (settingsTab == 3 && control == readertext::MorePick + 1) {
+          autoTurn = (autoTurn + 1) % std::size(AUTO_TURN_SECONDS);
+          pageSettings->begin();
+          renderPageSettings();
+          renderer.displayBuffer(HalDisplay::FAST_REFRESH);
           return true;
         }
         if (settingsTab == 3 && control >= readertext::MorePick && control < readertext::MorePick + 1)
@@ -220,8 +241,31 @@ bool XtcReaderActivity::handleFormatInput() {
     return true;
   }
 
-  // Enter chapter selection activity on Confirm release or touch menu gesture
   const bool touchMenu = ReaderUtils::isTouchMenuGesture(renderer, mappedInput);
+  if (autoTurn) {
+    if (touchMenu || mappedInput.wasReleased(MappedInputManager::Button::Confirm) ||
+        mappedInput.wasReleased(MappedInputManager::Button::Back)) {
+      autoTurn = 0;
+      if (touchMenu) haptic_feedback::touchAction();
+      return true;
+    }
+    // Counted from the moment the page is up, whoever turned it.
+    if (RenderLock::peek() || renderedPage != currentPage || autoTurnPage != currentPage) {
+      if (renderedPage == currentPage) autoTurnPage = currentPage;
+      autoTurnFrom = millis();
+    } else if (millis() - autoTurnFrom >= AUTO_TURN_SECONDS[autoTurn] * 1000UL) {
+      // Stops on the last page, so a reader left alone goes to sleep.
+      if (currentPage + 1 >= xtc->getPageCount()) {
+        autoTurn = 0;
+      } else {
+        notePageTurn(true, pageTurn(true));
+        requestUpdate();
+        return true;
+      }
+    }
+  }
+
+  // Enter chapter selection activity on Confirm release or touch menu gesture
   if (mappedInput.wasReleased(MappedInputManager::Button::Confirm) || touchMenu) {
     if (touchMenu && xtc->hasChapters() && !xtc->getChapters().empty()) haptic_feedback::touchAction();
     openChapterSelection();

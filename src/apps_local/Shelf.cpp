@@ -17,6 +17,7 @@
 #include "ShelfState.h"
 #include "battleship/BattleshipActivity.h"
 #include "calculator/CalculatorActivity.h"
+#include "comics/ComicsActivity.h"
 #include "checkers/DraughtsActivity.h"
 #include "chess/ChessActivity.h"
 #include "connectfour/ConnectFourActivity.h"
@@ -58,6 +59,7 @@ constexpr shelf::Item kGames[] = {
     {"OTHELLO", &navicons::Othello32, &PocketGamesActivity::createOthello},
 };
 constexpr shelf::Item kApps[] = {
+    {"COMICS", &appicons::Comics40, &ComicsActivity::create},
     {"TO DO LIST", &appicons::TodoList40, &NotesActivity::createTodo},
     {"NOTES", &appicons::Notes40, &NotesActivity::create},
     {"WALLPAPERS", &appicons::Wallpapers40, &WallpapersActivity::create},
@@ -408,6 +410,7 @@ const char* label(const char* stableTitle) {
   if (std::strcmp(stableTitle, "CLOCK") == 0) return tr(STR_UI_CLOCK_6E3C9D);
   if (std::strcmp(stableTitle, "COUNTER") == 0) return tr(STR_UI_COUNTER_C1AA9D);
   if (std::strcmp(stableTitle, "FOCUS") == 0) return tr(STR_FOCUS_APP);
+  if (std::strcmp(stableTitle, "COMICS") == 0) return tr(STR_COMICS_APP);
   if (std::strcmp(stableTitle, "CALCULATOR") == 0) return tr(STR_CALCULATOR_APP);
   if (std::strcmp(stableTitle, "TO DO LIST") == 0) return tr(STR_UI_TO_DO_LIST_D61BE9);
   if (std::strcmp(stableTitle, "NOTES") == 0) return tr(STR_UI_NOTES_E69FC1);
