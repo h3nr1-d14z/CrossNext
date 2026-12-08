@@ -5,9 +5,9 @@
 class GfxRenderer;
 
 // The "Today" sleep screen: a large clock, the date and lunar date, Hanoi
-// weather, prices, the calendar and what is left to do. The clock runs from six to midnight: the
-// device wakes every minute to change the digits, and every hour to repaint the
-// whole page. At night and on a low battery the day of the month takes its place.
+// weather, prices, the calendar and what is left to do. The device wakes every
+// minute to change the digits, and every hour to repaint the whole page. On a
+// low battery the day of the month takes the clock's place.
 namespace today {
 bool enabled();
 

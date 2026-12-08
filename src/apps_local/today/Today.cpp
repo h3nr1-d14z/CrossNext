@@ -98,9 +98,7 @@ constexpr int kRoundUp = 5;
 
 bool clockLive() { return clockState.magic == kClockMagic; }
 
-bool clockWanted(const tm& local) {
-  return local.tm_hour >= kMorningHour && powerManager.getBatteryPercentage() >= 20;
-}
+bool clockWanted() { return powerManager.getBatteryPercentage() >= 20; }
 
 // Fixed cells: a narrow 1 must not shift the other digit.
 void drawPair(fui::DrawTarget& target, int top, int value) {
@@ -598,7 +596,7 @@ static bool drawPage(GfxRenderer& renderer, bool withClock) {
   const int full = renderer.getScreenWidth(), width = full - 2 * kMargin, height = renderer.getScreenHeight();
 
   char text[64], name[96];
-  const bool clock = withClock && clockWanted(local);
+  const bool clock = withClock && clockWanted();
   const char* weekday = kWeekdays[readingstats::weekday(day)];
   const auto moon = lunar::fromSolar(local.tm_year + 1900, local.tm_mon + 1, local.tm_mday);
   const auto* weatherNow = forecastFor(cache, day);
@@ -620,7 +618,7 @@ static bool drawPage(GfxRenderer& renderer, bool withClock) {
     target.fill(fui::makeRect(full - kMargin - 40, y, 40, 4), dashboard::ink);
     y += 16;
   } else {
-    // No clock at night: the day takes its place.
+    // No clock on a low battery: the day takes its place.
     const auto centre = fui::TextAlign::Center;
     constexpr int dayTop = (clockTop + clockBottom - kClockHeight - 24 - 84) / 2;
     std::snprintf(text, sizeof(text), "%d", local.tm_mday);
@@ -719,6 +717,8 @@ bool refreshDue(bool unattended) {
   tm local{};
   time_t now = 0;
   if (!enabled() || !localNow(local, now)) return false;
+  // Nobody reads it at night; midnight has brought the new day's data.
+  if (unattended && local.tm_hour > 0 && local.tm_hour < kMorningHour) return false;
   const Cache cache = loadCache();
   if ((!unattended || local.tm_hour % 6 == 0) && due(cache, now)) return true;
   // Not again right after failing to join the network, but soon enough for
@@ -799,7 +799,7 @@ bool wakeDue() {
   tm local{};
   time_t now = 0;
   if (!enabled() || !localNow(local, now)) return false;
-  if (clockWanted(local) && !clockLive()) return true;
+  if (clockWanted() && !clockLive()) return true;
   const Cache cache = loadCache();
   return cache.painted != dayOf(local) || (local.tm_hour >= kMorningHour && due(cache, now));
 }
