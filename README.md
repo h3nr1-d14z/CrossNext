@@ -30,7 +30,7 @@ Firmware riêng cho máy đọc sách **Xteink X4 Pro**: gọn nhẹ, chỉ gi�
 
 **Tiện ích**: ghi chú, việc cần làm, đồng hồ, máy tính, bộ đếm, hình nền
 
-**Trò chơi**: Tiến lên miền Nam (đếm lá, ba máy), Game Boy (tự chép file .gb vào thư mục `GameBoy` trên thẻ), cờ vua, cờ đam, cờ vây, Othello, Connect Four, Battleship, Sudoku, Minesweeper, Picross, Wordle, 2048, Solitaire, Hearts
+**Trò chơi**: Tiến lên miền Nam (đếm lá, ba máy), cờ vua, cờ đam, cờ vây, Othello, Connect Four, Battleship, Sudoku, Minesweeper, Picross, Wordle, 2048, Solitaire, Hearts
 
 ## Cài đặt
 
