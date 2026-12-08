@@ -28,9 +28,10 @@
 #include "../ui/ToyboxTheme.h"
 #include "Weather.h"
 #include "fonts/ClockDigits.h"
-#include "fonts/TodayDigits.h"
+#include "fonts/DayDigits.h"
 #include "fonts/today_10.h"
 #include "fonts/today_12.h"
+#include "fonts/today_14.h"
 #include "fonts/today_18.h"
 
 namespace fui = freeink::ui;
@@ -78,7 +79,8 @@ struct ClockState {
 RTC_NOINIT_ATTR ClockState clockState;
 constexpr uint32_t kClockMagic = 0x70DAC10C;
 constexpr const char* kPage = "/.crosspoint/today.page";  // without the digits
-constexpr int kClockHeight = 178, kDigitWidth = 99, kColonWidth = 47;
+// Hours above minutes.
+constexpr int kClockHeight = 255, kClockGap = 28, kDigitWidth = 142, kClockLeft = 16;
 // A minute wake aims this much ahead, the time it takes to boot and paint.
 constexpr int kWakeLead = 2;
 // Close enough to the next minute to show it.
@@ -90,21 +92,21 @@ bool clockWanted(const tm& local) {
   return local.tm_hour >= kMorningHour && powerManager.getBatteryPercentage() >= 20;
 }
 
+// Fixed cells: a narrow 1 must not shift the other digit.
+void drawPair(fui::DrawTarget& target, int top, int value) {
+  for (int n = 0; n < 2; ++n) {
+    const char one[] = {char('0' + (n ? value % 10 : value / 10)), 0};
+    numerals::draw(target, fui::makeRect(kClockLeft + n * kDigitWidth, top, kDigitWidth, kClockHeight), one,
+                   fui::Color::Black, clockdigits::face, 1024);
+  }
+}
+
 void drawClock(GfxRenderer& renderer, uint32_t minute) {
   renderer.setOrientation(GfxRenderer::Orientation::Portrait);
   auto target = toybox::makeTarget(renderer);
   const int ofDay = int((int64_t(minute) + clockState.utcOffset / 60) % 1440);
-  char text[8];
-  std::snprintf(text, sizeof(text), "%02d:%02d", ofDay / 60, ofDay % 60);
-  // Fixed cells: a narrow 1 must not shift the other digits.
-  int x = (renderer.getScreenWidth() - 4 * kDigitWidth - kColonWidth) / 2;
-  for (const char* c = text; *c; ++c) {
-    const int width = *c == ':' ? kColonWidth : kDigitWidth;
-    const char one[] = {*c, 0};
-    numerals::draw(target, fui::makeRect(x, clockState.top, width, kClockHeight), one, fui::Color::Black,
-                   clockdigits::face, 1024);
-    x += width;
-  }
+  drawPair(target, clockState.top, ofDay / 60);
+  drawPair(target, clockState.top + kClockHeight + kClockGap, ofDay % 60);
 }
 
 bool loadPage(GfxRenderer& renderer) {
@@ -222,16 +224,16 @@ std::vector<std::string> openTasks() {
 }
 
 constexpr const char* kWeekdays[] = {"Thứ Hai", "Thứ Ba", "Thứ Tư", "Thứ Năm", "Thứ Sáu", "Thứ Bảy", "Chủ Nhật"};
-constexpr int kMargin = 20;
-enum Font : uint8_t { Small = 0, Text = 1, Large = 2 };
+constexpr int kMargin = 24;
+enum Font : uint8_t { Small = 0, Text = 1, Large = 2, Strong = 3 };
 
 // Be Vietnam Pro: the app fonts lack some Vietnamese letters and swap face
 // in the middle of a word.
 void bindTodayFonts(fui::GfxRendererTarget& target, GfxRenderer& renderer) {
-  static const EpdFont small(&today_10), text(&today_12), large(&today_18);
-  constexpr int ids[] = {0x70DA010, 0x70DA012, 0x70DA018};
-  const EpdFont* fonts[] = {&small, &text, &large};
-  for (int n = 0; n < 3; ++n) {
+  static const EpdFont small(&today_10), text(&today_12), large(&today_18), strong(&today_14);
+  constexpr int ids[] = {0x70DA010, 0x70DA012, 0x70DA018, 0x70DA014};
+  const EpdFont* fonts[] = {&small, &text, &large, &strong};
+  for (int n = 0; n < 4; ++n) {
     if (!renderer.getFontMap().count(ids[n])) renderer.insertFont(ids[n], EpdFontFamily(fonts[n]));
     target.setFont(n, ids[n]);
   }
@@ -333,51 +335,69 @@ const char* issueText(Issue issue) {
   }
 }
 
-// 100px tall: today on the left, the next two days on the right.
-void drawWeather(toybox::Screen& s, int y, int width, const Cache& c, int day) {
-  const auto* now = forecastFor(c, day);
-  if (!now) {
-    label(s, fui::makeRect(kMargin, y + 34, width, 32), issueText(c.issue), Small, fui::TextAlign::Center);
-    return;
-  }
-  char text[48];
-  skyIcon(s, kMargin - 2, y + 16, 68, weather::skyOf(now->code));
-  const int x = kMargin + 74;
-  std::snprintf(text, sizeof(text), "%d–%d°", now->low, now->high);
-  label(s, fui::makeRect(x, y - 2, 150, 48), text, Large);
-  label(s, fui::makeRect(x, y + 46, 140, 28), weather::nameOf(now->code), Small);
-  if (now->rain >= 0) {
-    std::snprintf(text, sizeof(text), "Mưa %d%%", now->rain);
-    label(s, fui::makeRect(x, y + 73, 140, 28), text, Small);
-  }
-  constexpr int column = 96;
-  int left = kMargin + width - 2 * column;
-  for (int n = 0; n < c.count && left < kMargin + width; ++n) {
-    if (c.days[n].day <= day) continue;
-    const int weekday = readingstats::weekday(c.days[n].day);
+// Right-aligned, 84px of icon and then three lines: 190px in all.
+void drawWeatherToday(toybox::Screen& s, int left, int top, int width, const Forecast& now) {
+  char text[32];
+  skyIcon(s, left + width - 84, top, 84, weather::skyOf(now.code));
+  std::snprintf(text, sizeof(text), "%d°", now.high);
+  label(s, fui::makeRect(left, top + 84, width, 48), text, Large, fui::TextAlign::Right);
+  std::snprintf(text, sizeof(text), "thấp %d°", now.low);
+  label(s, fui::makeRect(left, top + 132, width, 28), text, Small, fui::TextAlign::Right);
+  if (now.rain < 0) return;
+  std::snprintf(text, sizeof(text), "mưa %d%%", now.rain);
+  label(s, fui::makeRect(left, top + 161, width, 28), text, Small, fui::TextAlign::Right);
+}
+
+// The coming days, 98px tall. False when there are none.
+bool drawForecast(toybox::Screen& s, int top, int width, const Cache& c, int day) {
+  int count = 0;
+  for (int n = 0; n < c.count; ++n) count += c.days[n].day > day;
+  count = std::min(count, 4);
+  if (!count) return false;
+  const int column = width / count;
+  char text[32];
+  for (int n = 0, drawn = 0; n < c.count && drawn < count; ++n) {
+    const auto& next = c.days[n];
+    if (next.day <= day) continue;
+    const int left = kMargin + column * drawn++, weekday = readingstats::weekday(next.day);
     if (weekday == 6)
       std::snprintf(text, sizeof(text), "CN");
     else
       std::snprintf(text, sizeof(text), "T%d", weekday + 2);
-    label(s, fui::makeRect(left, y, column, 28), text, Small, fui::TextAlign::Center);
-    skyIcon(s, left + (column - 36) / 2, y + 31, 36, weather::skyOf(c.days[n].code));
-    std::snprintf(text, sizeof(text), "%d–%d°", c.days[n].low, c.days[n].high);
-    label(s, fui::makeRect(left, y + 73, column, 28), text, Small, fui::TextAlign::Center);
-    left += column;
+    label(s, fui::makeRect(left, top, column, 26), text, Small, fui::TextAlign::Center);
+    skyIcon(s, left + (column - 40) / 2, top + 29, 40, weather::skyOf(next.code));
+    std::snprintf(text, sizeof(text), "%d–%d°", next.low, next.high);
+    label(s, fui::makeRect(left, top + 72, column, 26), text, Small, fui::TextAlign::Center);
   }
+  return true;
 }
 
-constexpr int kTaskRow = 40, kTaskRows = 4;
-void drawTasks(toybox::Screen& s, int y, int width, const std::vector<std::string>& tasks) {
-  const int total = int(tasks.size()), shown = total <= kTaskRows ? total : kTaskRows - 1;
-  for (int n = 0; n < shown; ++n) {
-    s.target().stroke(fui::makeRect(kMargin, y + n * kTaskRow + 9, 22, 22), dashboard::ink, 2, 5);
-    label(s, fui::makeRect(kMargin + 36, y + n * kTaskRow, width - 36, kTaskRow), tasks[n].c_str(), Text);
+// Below the rule: what is coming up and what is left to do, or the coming days
+// when that leaves room.
+void drawFooter(toybox::Screen& s, int top, int bottom, int width, const char* notice, const Cache& c, int day) {
+  constexpr int row = 42, rows = 3;
+  const auto tasks = openTasks();
+  const int total = int(tasks.size()), room = rows - (notice ? 1 : 0);
+  const int shown = total <= room ? total : room - 1;
+  const int used = (notice ? 1 : 0) + std::min(total, room);
+  int y = top + (bottom - top - used * row) / 2;
+  if (used <= 1) {
+    const int height = 98 + used * (row + 4);
+    const int start = top + (bottom - top - height) / 2;
+    if (drawForecast(s, start, width, c, day)) y = start + 98 + 4;
+  }
+  if (notice) {
+    label(s, fui::makeRect(kMargin, y, width, row), notice, Text);
+    y += row;
+  }
+  for (int n = 0; n < shown; ++n, y += row) {
+    s.target().stroke(fui::makeRect(kMargin, y + 10, 22, 22), dashboard::ink, 2, 5);
+    label(s, fui::makeRect(kMargin + 34, y, width - 34, row), tasks[n].c_str(), Text);
   }
   if (shown == total) return;
   char text[40];
   std::snprintf(text, sizeof(text), "và %d việc nữa", total - shown);
-  label(s, fui::makeRect(kMargin + 36, y + shown * kTaskRow, width - 36, kTaskRow), text, Small);
+  label(s, fui::makeRect(kMargin + 34, y, width - 34, row), text, Text);
 }
 }  // namespace
 
@@ -405,61 +425,57 @@ static bool drawPage(GfxRenderer& renderer, bool withClock) {
   toybox::Screen screen(frame);
   const int full = renderer.getScreenWidth(), width = full - 2 * kMargin, height = renderer.getScreenHeight();
 
-  char text[128], year[24], name[96];
-  const auto tasks = openTasks();
-  const bool named = occasion(day, name, sizeof(name));
+  char text[64], name[96];
   const bool clock = withClock && clockWanted(local);
   const char* weekday = kWeekdays[readingstats::weekday(day)];
-
-  constexpr int band = 64;
-  target.fill(fui::makeRect(0, 0, full, band), dashboard::ink);
-  if (clock)
-    std::snprintf(text, sizeof(text), "%s", weekday);
-  else
-    std::snprintf(text, sizeof(text), "Tháng %d", local.tm_mon + 1);
-  label(screen, fui::makeRect(kMargin, 8, width, 48), text, Large, fui::TextAlign::Left, fui::Color::White);
-  if (clock)
-    std::snprintf(text, sizeof(text), "%d tháng %d", local.tm_mday, local.tm_mon + 1);
-  else
-    std::snprintf(text, sizeof(text), "%d", local.tm_year + 1900);
-  label(screen, fui::makeRect(kMargin, 8, width, 48), text, Large, fui::TextAlign::Right, fui::Color::White);
-
-  const int footer = 132 + (tasks.empty() ? 0 : 14 + kTaskRow * std::min<int>(kTaskRows, tasks.size()));
-  // The clock or the day, centred in what the weather and the tasks leave.
-  const int block = (clock ? kClockHeight + 28 : 218 + 22 + 50) + 36 + (named ? 54 : 0);
-  int y = band + std::max(16, (height - band - footer - block) / 2);
-  const int clockTop = y;
-  if (clock) {
-    y += kClockHeight + 28;
-  } else {
-    std::snprintf(text, sizeof(text), "%d", local.tm_mday);
-    numerals::draw(target, fui::makeRect(0, y, full, 218), text, fui::Color::Black, digits::face, 1024);
-    y += 218 + 22;
-    label(screen, fui::makeRect(0, y, full, 50), weekday, Large, fui::TextAlign::Center);
-    y += 50;
-  }
   const auto moon = lunar::fromSolar(local.tm_year + 1900, local.tm_mon + 1, local.tm_mday);
-  lunar::yearName(moon.year, year, sizeof(year));
-  std::snprintf(text, sizeof(text), "Âm lịch %d/%d%s · %s", moon.day, moon.month, moon.leap ? " nhuận" : "", year);
-  label(screen, fui::makeRect(0, y, full, 36), text, Text, fui::TextAlign::Center);
-  y += 36;
-  if (named) {
+  const auto* weatherNow = forecastFor(cache, day);
+
+  // The clock on the left, everything about the day in a column on the right.
+  constexpr int clockTop = 40, clockBottom = clockTop + 2 * kClockHeight + kClockGap;
+  constexpr int clockWidth = 2 * kDigitWidth, left = kClockLeft + clockWidth + 4;
+  const int column = full - kMargin - left;
+  const auto right = fui::TextAlign::Right;
+  int y = clockTop - 6;
+  if (clock) {
+    label(screen, fui::makeRect(left, y, column, 38), weekday, Strong, right);
+    std::snprintf(text, sizeof(text), "%d", local.tm_mday);
+    numerals::draw(target, fui::makeRect(left, y + 46, column, 108), text, fui::Color::Black, daydigits::face, 1024,
+                   true);
+    std::snprintf(text, sizeof(text), "tháng %d", local.tm_mon + 1);
+    label(screen, fui::makeRect(left, y + 160, column, 32), text, Text, right);
+    y += 210;
+    target.fill(fui::makeRect(full - kMargin - 40, y, 40, 4), dashboard::ink);
+    y += 16;
+  } else {
+    // No clock at night: the day takes its place.
+    const auto centre = fui::TextAlign::Center;
+    constexpr int dayTop = (clockTop + clockBottom - kClockHeight - 24 - 84) / 2;
+    std::snprintf(text, sizeof(text), "%d", local.tm_mday);
+    numerals::draw(target, fui::makeRect(kClockLeft, dayTop, clockWidth, kClockHeight), text, fui::Color::Black,
+                   clockdigits::face, 1024);
+    constexpr int below = dayTop + kClockHeight + 24;
+    label(screen, fui::makeRect(kClockLeft, below, clockWidth, 50), weekday, Large, centre);
+    std::snprintf(text, sizeof(text), "tháng %d, %d", local.tm_mon + 1, local.tm_year + 1900);
+    label(screen, fui::makeRect(kClockLeft, below + 50, clockWidth, 34), text, Text, centre);
+  }
+  label(screen, fui::makeRect(left, y, column, 28), moon.leap ? "Âm nhuận" : "Âm lịch", Small, right);
+  std::snprintf(text, sizeof(text), "%d/%d", moon.day, moon.month);
+  label(screen, fui::makeRect(left, y + 28, column, 38), text, Strong, right);
+  if (weatherNow) {
+    drawWeatherToday(screen, left, clockBottom - 188, column, *weatherNow);
+  } else {
     fui::TextStyle style;
     style.font = Small;
-    const int w = std::min<int>(width, target.measureText(Small, name, style).width + 36);
-    const auto pill = fui::makeRect((full - w) / 2, y + 14, w, 40);
-    target.fill(pill, dashboard::ink, 20);
-    label(screen, pill.inset({0, 14, 0, 14}), name, Small, fui::TextAlign::Center, fui::Color::White);
+    style.align = right;
+    style.maxLines = 5;
+    target.text(fui::makeRect(left + 8, clockBottom - 150, column - 8, 150), issueText(cache.issue), style);
   }
 
-  y = height - footer;
-  target.fill(fui::makeRect(kMargin, y, width, 2), dashboard::ink);
-  drawWeather(screen, y + 14, width, cache, day);
-  if (!tasks.empty()) {
-    y += 126;
-    target.fill(fui::makeRect(kMargin, y, width, 2), dashboard::ink);
-    drawTasks(screen, y + 8, width, tasks);
-  }
+  const char* notice = occasion(day, name, sizeof(name)) ? name : nullptr;
+  const int rule = clockBottom + 44;
+  target.fill(fui::makeRect(kMargin, rule, width, 2), dashboard::ink);
+  drawFooter(screen, rule + 4, height - 8, width, notice, cache, day);
 
   if (clock) {
     // Without the saved page the digits could never change: show the day instead.

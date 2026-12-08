@@ -42,6 +42,8 @@ class HttpDownloader {
   // a catalog that simply wants a password, so callers need to tell them
   // apart. Not thread-safe by design: one fetch runs at a time.
   static int lastStatus();
+  // SecureClient::lastFailure of the last request.
+  static int lastTransportFailure();
 
   enum class ExistingFile { Replace, Keep };
 

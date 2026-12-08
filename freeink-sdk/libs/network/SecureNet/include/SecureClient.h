@@ -53,6 +53,10 @@ class SecureClient : public Client {
   // rather than because the connection failed.
   bool aborted() const { return _aborted; }
 
+  // Why the last connect or read failed, for error reports: 0 none, 1 DNS or
+  // TCP, 2 out of memory, 3 handshake timeout, negative a wolfSSL error.
+  inline static int lastFailure = 0;
+
   // Connect and perform a TLS 1.3 handshake to host:port (uses the SNI host).
   int connect(IPAddress ip, uint16_t port) override;
   int connect(const char* host, uint16_t port) override;

@@ -137,6 +137,13 @@ HttpDownloader::DownloadError runGetSecure(const std::string& url, const std::st
 }  // namespace
 
 int HttpDownloader::lastStatus() { return g_lastStatus; }
+int HttpDownloader::lastTransportFailure() {
+#if defined(SIMULATOR)
+  return 0;  // its own HTTP client
+#else
+  return freeink::SecureClient::lastFailure;
+#endif
+}
 
 bool HttpDownloader::fetchUrl(const std::string& url, std::string& outContent, const std::string& username,
                               const std::string& password) {

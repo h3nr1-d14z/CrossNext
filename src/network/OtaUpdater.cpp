@@ -40,7 +40,11 @@ OtaUpdater::OtaUpdaterError OtaUpdater::checkForUpdate() {
   std::string tag;
   std::string firmwareUrl;
   size_t firmwareSize = 0;
-  for (const char* source : release_sources::kUrls) {
+  // The first request after joining Wi-Fi sometimes gets no answer.
+  constexpr int kTries = 3;
+  for (int attempt = 0; attempt < kTries * release_sources::kCount; ++attempt) {
+    const char* source = release_sources::kUrls[attempt % release_sources::kCount];
+    if (attempt) delay(1500);
     // Heap-allocated: the parser embeds a 2 KB JSON token buffer.
     auto parserPtr = makeUniqueNoThrow<ReleaseJsonParser>();
     if (!parserPtr) {
@@ -145,12 +149,17 @@ OtaUpdater::OtaUpdaterError OtaUpdater::installUpdate(ProgressCallback onProgres
   // Fetched before the slot is erased: no signature, no install.
   uint8_t signature[lite_release::kMaxSignature];
   size_t signatureLen = 0;
-  const bool signatureOk = HttpDownloader::fetchUrl(otaUrl + ".sig", [&](const uint8_t* data, size_t len) {
-    if (len > sizeof(signature) - signatureLen) return false;
-    std::memcpy(signature + signatureLen, data, len);
-    signatureLen += len;
-    return true;
-  });
+  bool signatureOk = false;
+  for (int attempt = 0; attempt < 3 && !signatureOk; ++attempt) {
+    if (attempt) delay(1500);
+    signatureLen = 0;
+    signatureOk = HttpDownloader::fetchUrl(otaUrl + ".sig", [&](const uint8_t* data, size_t len) {
+      if (len > sizeof(signature) - signatureLen) return false;
+      std::memcpy(signature + signatureLen, data, len);
+      signatureLen += len;
+      return true;
+    });
+  }
   if (!signatureOk) {
     LOG_ERR("OTA", "Signature download failed");
     return HTTP_ERROR;

@@ -11,11 +11,13 @@
 #include "MappedInputManager.h"
 #include "SilentRestart.h"
 #include "activities/network/WifiSelectionActivity.h"
+#include "apps_local/network/RadioFailureReport.h"
 #include "apps_local/ui/FitText.h"
 #include "apps_local/ui/PixelMenuTheme.h"
 #include "components/UITheme.h"
 #include "fontIds.h"
 #include "network/DeviceReport.h"
+#include "network/HttpDownloader.h"
 #include "network/OtaUpdater.h"
 
 void OtaUpdateActivity::onWifiSelectionComplete(const bool success) {
@@ -48,6 +50,12 @@ void OtaUpdateActivity::onWifiSelectionComplete(const bool success) {
     LOG_DBG("OTA", "Update check failed: %d", res);
     {
       RenderLock lock(*this);
+      const int status = HttpDownloader::lastStatus();
+      noteFailure("ota-check", res);
+      failedDetail = res == OtaUpdater::OOM_ERROR     ? "Not enough memory. Restart and try again."
+                     : status == 403 || status == 429 ? "GitHub is limiting requests. Try in an hour."
+                     : status == 0                    ? "Could not reach GitHub. Check Wi-Fi."
+                                                      : "GitHub sent an unusable answer. Try later.";
       state = FAILED;
     }
     return;
@@ -190,6 +198,7 @@ void OtaUpdateActivity::render(RenderLock&&) {
     renderer.drawCenteredText(UI_10_FONT_ID, top, tr(STR_UPDATE_FAILED), true, EpdFontFamily::BOLD);
     if (failedDetail != nullptr) {
       renderer.drawCenteredText(UI_10_FONT_ID, top + height + metrics.verticalSpacing, failedDetail);
+      renderer.drawCenteredText(UI_10_FONT_ID, top + 2 * (height + metrics.verticalSpacing), failedCode);
     }
     const auto labels = mappedInput.mapLabels(tr(STR_BACK), "", "", "");
     GUI.drawButtonHints(renderer, labels.btn1, labels.btn2, labels.btn3, labels.btn4);
@@ -203,6 +212,13 @@ void OtaUpdateActivity::render(RenderLock&&) {
   }
 
   renderer.displayBuffer();
+}
+
+// On the screen and in /.crosspoint/radio-diagnostics.txt.
+void OtaUpdateActivity::noteFailure(const char* step, const int result) {
+  const int status = HttpDownloader::lastStatus(), transport = HttpDownloader::lastTransportFailure();
+  snprintf(failedCode, sizeof(failedCode), "Code %d / %d / %d", result, status, transport);
+  radiofailure::write(step, result, status ? status : transport);
 }
 
 void OtaUpdateActivity::runUpdateInstall() {
@@ -229,10 +245,12 @@ void OtaUpdateActivity::runUpdateInstall() {
     devreport::noteOtaFailed(devreport::otaErrorName(res));
     {
       RenderLock lock(*this);
+      noteFailure("ota-install", res);
       failedDetail = res == OtaUpdater::WRONG_DEVICE_ERROR ? tr(STR_FIRMWARE_WRONG_DEVICE)
                      : res == OtaUpdater::TOO_LARGE_ERROR  ? tr(STR_FIRMWARE_TOO_LARGE)
                      : res == OtaUpdater::SIGNATURE_ERROR  ? tr(STR_FIRMWARE_BAD_SIGNATURE)
-                                                           : nullptr;
+                     : res == OtaUpdater::HTTP_ERROR       ? "The download was cut off. Try again."
+                                                           : "Could not write the update.";
       state = FAILED;
     }
     requestUpdate();

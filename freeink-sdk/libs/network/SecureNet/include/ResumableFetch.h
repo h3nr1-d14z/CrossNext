@@ -184,6 +184,13 @@ inline FetchResult fetchResumable(const std::string& startUrl, const FetchOption
       --attempt;  // a hop is not a transfer attempt
       continue;
     }
+    // A dropped transfer often cannot reconnect at once. Only once the body has
+    // started: a server that never answered is reported straight away.
+    if (status < 0 && !invalidResponse && !result.stopped && result.bytes > options.startOffset) {
+      ++stalled;
+      delay(1500);
+      continue;
+    }
     if (invalidResponse || result.stopped || status < 200 || status >= 300) return result;
     // Empty bodies never invoke the write callback, but their headers still
     // need validation (and an ignored Range still needs to rewind the sink).
