@@ -38,6 +38,12 @@ Full text at `licenses/BeVietnamPro/OFL.txt`. Its clock uses digits from
 rasterised from them into `src/apps_local/chess/ChessPieces.h` at authoring
 time. Full text at `licenses/pieces/celtic/LICENSE`.
 
+**Peanut-GB**, MIT, Copyright (c) 2018-2023 Mahyar Koshkouei, with parts from
+SameBoy, Copyright (c) 2015-2019 Lior Halphon, from
+[deltabeard/Peanut-GB](https://github.com/deltabeard/Peanut-GB). The Game Boy app
+runs on it. Full text at the top of `src/apps_local/gameboy/peanut_gb.h`. No games
+are included.
+
 **michi-c2**, MIT, Copyright (c) Denis Blumstein, from
 [db3108/michi-c2](https://github.com/db3108/michi-c2), a C recoding of Petr
 Baudis's [michi](https://github.com/pasky/michi). Go's opponent is this engine;

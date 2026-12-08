@@ -22,6 +22,7 @@
 #include "chess/ChessActivity.h"
 #include "connectfour/ConnectFourActivity.h"
 #include "game2048/Game2048Activity.h"
+#include "gameboy/GameBoyActivity.h"
 #include "go/GoActivity.h"
 #include "hearts/HeartsActivity.h"
 #include "minesweeper/MinesweeperActivity.h"
@@ -46,6 +47,7 @@ namespace {
 // Menu artwork uses upright flash masks; game boards own their own art.
 constexpr shelf::Item kGames[] = {
     {"TIEN LEN", &gameicons::TienLen40, &TienLenActivity::create},
+    {"GAME BOY", &gameicons::GameBoy40, &GameBoyActivity::create},
     {"CHESS", &gameicons::Chess40, &ChessActivity::create},
     {"CHECKERS", &gameicons::Checkers40, &DraughtsActivity::create},
     {"GO", &gameicons::Go40, &GoActivity::create},
