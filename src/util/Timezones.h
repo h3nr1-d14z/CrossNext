@@ -27,7 +27,7 @@ uint8_t pickerRowForZone(uint8_t zone);
 
 // SETTINGS.clockTimezone when valid; otherwise the legacy clockUtcOffsetQ
 // mapped to the first entry with the same standard offset, falling back to
-// Punta Arenas. 255 in the setting means "never chosen".
+// Hanoi. 255 in the setting means "never chosen".
 uint8_t activeIndex();
 
 // Format an entry's standard offset as "UTC+HH:MM" / "UTC-H:MM" / "UTC".

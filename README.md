@@ -19,7 +19,7 @@ Firmware riêng cho máy đọc sách **Xteink X4 Pro**: gọn nhẹ, chỉ gi�
   Dòng thường là ngày âm, dòng có `DL` là ngày dương.
 
 **Màn hình chờ Today**
-- Kiểu lịch bloc: ngày dương và âm, ngày lễ sắp tới, thời tiết Hà Nội, việc cần làm
+- Đồng hồ lớn (6h sáng đến nửa đêm), ngày dương và âm, ngày lễ sắp tới, thời tiết Hà Nội, việc cần làm
 - Tự sang ngày lúc nửa đêm, tự lấy thời tiết lúc 6 giờ sáng qua Wi-Fi đã lưu
 - Bật ở **Settings → Display → Sleep Screen → Today**
 

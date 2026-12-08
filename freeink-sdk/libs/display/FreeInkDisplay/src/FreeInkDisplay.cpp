@@ -977,6 +977,10 @@ void FreeInkDisplay::skipInitialResync() {
   if (_driver) _driver->skipInitialResync();
 }
 
+void FreeInkDisplay::resumeFromFrameBuffer() {
+  if (_driver && frameBuffer) _driver->resumeFrom(_bus, frameBuffer);
+}
+
 void FreeInkDisplay::beginDisplayWork() {
   if (_driver) _driver->beginDisplayWork();
 }

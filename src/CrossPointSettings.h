@@ -281,7 +281,7 @@ class CrossPointSettings : public PersistableStore<CrossPointSettings> {
   // 0 = day-month-year, 1 = month-day-year, 2 = year-month-day.
   uint8_t dateFormat = 0;
   // Index into the timezone table (src/util/Timezones.cpp, append-only).
-  // 255 = never chosen; falls back to the legacy UTC offset, then Punta Arenas.
+  // 255 = never chosen; falls back to the legacy UTC offset, then Hanoi.
   uint8_t clockTimezone = 255;
   // CLOCK_DST_MODE: follow the zone's DST rule, or force it on/off.
   uint8_t clockDst = CLOCK_DST_AUTO;

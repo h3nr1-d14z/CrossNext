@@ -273,6 +273,8 @@ class FreeInkDisplay {
   // Hint the X3 policy to run a one-shot full resync on next update.
   void requestResync(uint8_t settlePasses = 0);
   void skipInitialResync();
+  // The frame buffer holds what the panel shows; see PanelDriver::resumeFrom.
+  void resumeFromFrameBuffer();
   void beginDisplayWork();
   void abortPostRefresh();
   bool postRefreshAborted() const;

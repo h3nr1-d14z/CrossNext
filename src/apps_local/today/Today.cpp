@@ -4,6 +4,7 @@
 #include <CrossPointSettings.h>
 #include <GfxRenderer.h>
 #include <HalClock.h>
+#include <HalPowerManager.h>
 #include <HalStorage.h>
 #include <Logging.h>
 #include <Memory.h>
@@ -26,6 +27,7 @@
 #include "../ui/ToyboxScreen.h"
 #include "../ui/ToyboxTheme.h"
 #include "Weather.h"
+#include "fonts/ClockDigits.h"
 #include "fonts/TodayDigits.h"
 #include "fonts/today_10.h"
 #include "fonts/today_12.h"
@@ -63,6 +65,63 @@ struct Cache {
 bool localNow(tm& out, time_t& now) {
   now = std::time(nullptr);
   return now > 1577836800 && localtime_r(&now, &out);
+}
+
+// The running clock, kept through deep sleep so a minute wake reads no settings.
+struct ClockState {
+  uint32_t magic;
+  uint32_t shown;      // UTC minute on the panel
+  uint32_t fullAt;     // UTC second of the next whole repaint
+  int32_t utcOffset;   // seconds
+  int32_t top;         // of the digits
+};
+RTC_NOINIT_ATTR ClockState clockState;
+constexpr uint32_t kClockMagic = 0x70DAC10C;
+constexpr const char* kPage = "/.crosspoint/today.page";  // without the digits
+constexpr int kClockHeight = 178, kDigitWidth = 99, kColonWidth = 47;
+// A minute wake aims this much ahead, the time it takes to boot and paint.
+constexpr int kWakeLead = 2;
+// Close enough to the next minute to show it.
+constexpr int kRoundUp = 5;
+
+bool clockLive() { return clockState.magic == kClockMagic; }
+
+bool clockWanted(const tm& local) {
+  return local.tm_hour >= kMorningHour && powerManager.getBatteryPercentage() >= 20;
+}
+
+void drawClock(GfxRenderer& renderer, uint32_t minute) {
+  renderer.setOrientation(GfxRenderer::Orientation::Portrait);
+  auto target = toybox::makeTarget(renderer);
+  const int ofDay = int((int64_t(minute) + clockState.utcOffset / 60) % 1440);
+  char text[8];
+  std::snprintf(text, sizeof(text), "%02d:%02d", ofDay / 60, ofDay % 60);
+  // Fixed cells: a narrow 1 must not shift the other digits.
+  int x = (renderer.getScreenWidth() - 4 * kDigitWidth - kColonWidth) / 2;
+  for (const char* c = text; *c; ++c) {
+    const int width = *c == ':' ? kColonWidth : kDigitWidth;
+    const char one[] = {*c, 0};
+    numerals::draw(target, fui::makeRect(x, clockState.top, width, kClockHeight), one, fui::Color::Black,
+                   clockdigits::face, 1024);
+    x += width;
+  }
+}
+
+bool loadPage(GfxRenderer& renderer) {
+  HalFile file;
+  if (!Storage.openFileForRead("TODAY", kPage, file)) return false;
+  const size_t size = renderer.getBufferSize();
+  const bool ok = file.size() == size && file.read(renderer.getFrameBuffer(), size) == int(size);
+  file.close();
+  return ok;
+}
+
+bool savePage(GfxRenderer& renderer) {
+  HalFile file;
+  if (!Storage.openFileForWrite("TODAY", kPage, file)) return false;
+  const bool ok = file.write(renderer.getFrameBuffer(), renderer.getBufferSize()) == renderer.getBufferSize();
+  file.close();
+  return ok;
 }
 
 int dayOf(const tm& t) { return readingstats::dayIndex({t.tm_year + 1900, t.tm_mon + 1, t.tm_mday}); }
@@ -324,7 +383,8 @@ void drawTasks(toybox::Screen& s, int y, int width, const std::vector<std::strin
 
 bool enabled() { return SETTINGS.sleepScreen == CrossPointSettings::SLEEP_SCREEN_MODE::TODAY; }
 
-bool draw(GfxRenderer& renderer) {
+static bool drawPage(GfxRenderer& renderer, bool withClock) {
+  clockState.magic = 0;
   tm local{};
   time_t now = 0;
   if (!localNow(local, now)) return false;
@@ -345,27 +405,39 @@ bool draw(GfxRenderer& renderer) {
   toybox::Screen screen(frame);
   const int full = renderer.getScreenWidth(), width = full - 2 * kMargin, height = renderer.getScreenHeight();
 
-  // A tear-off wall calendar: month on the band, the day as large as it goes.
-  char text[128], year[24];
-  constexpr int band = 64;
-  target.fill(fui::makeRect(0, 0, full, band), dashboard::ink);
-  std::snprintf(text, sizeof(text), "Tháng %d", local.tm_mon + 1);
-  label(screen, fui::makeRect(kMargin, 8, width, 48), text, Large, fui::TextAlign::Left, fui::Color::White);
-  std::snprintf(text, sizeof(text), "%d", local.tm_year + 1900);
-  label(screen, fui::makeRect(kMargin, 8, width, 48), text, Large, fui::TextAlign::Right, fui::Color::White);
-
-  char name[96];
+  char text[128], year[24], name[96];
   const auto tasks = openTasks();
   const bool named = occasion(day, name, sizeof(name));
+  const bool clock = withClock && clockWanted(local);
+  const char* weekday = kWeekdays[readingstats::weekday(day)];
+
+  constexpr int band = 64;
+  target.fill(fui::makeRect(0, 0, full, band), dashboard::ink);
+  if (clock)
+    std::snprintf(text, sizeof(text), "%s", weekday);
+  else
+    std::snprintf(text, sizeof(text), "Tháng %d", local.tm_mon + 1);
+  label(screen, fui::makeRect(kMargin, 8, width, 48), text, Large, fui::TextAlign::Left, fui::Color::White);
+  if (clock)
+    std::snprintf(text, sizeof(text), "%d tháng %d", local.tm_mday, local.tm_mon + 1);
+  else
+    std::snprintf(text, sizeof(text), "%d", local.tm_year + 1900);
+  label(screen, fui::makeRect(kMargin, 8, width, 48), text, Large, fui::TextAlign::Right, fui::Color::White);
+
   const int footer = 132 + (tasks.empty() ? 0 : 14 + kTaskRow * std::min<int>(kTaskRows, tasks.size()));
-  // What the day needs, centred in what the weather and the tasks leave.
-  const int block = 218 + 22 + 50 + 36 + (named ? 54 : 0);
+  // The clock or the day, centred in what the weather and the tasks leave.
+  const int block = (clock ? kClockHeight + 28 : 218 + 22 + 50) + 36 + (named ? 54 : 0);
   int y = band + std::max(16, (height - band - footer - block) / 2);
-  std::snprintf(text, sizeof(text), "%d", local.tm_mday);
-  numerals::draw(target, fui::makeRect(0, y, full, 218), text, fui::Color::Black, digits::face, 1024);
-  y += 218 + 22;
-  label(screen, fui::makeRect(0, y, full, 50), kWeekdays[readingstats::weekday(day)], Large, fui::TextAlign::Center);
-  y += 50;
+  const int clockTop = y;
+  if (clock) {
+    y += kClockHeight + 28;
+  } else {
+    std::snprintf(text, sizeof(text), "%d", local.tm_mday);
+    numerals::draw(target, fui::makeRect(0, y, full, 218), text, fui::Color::Black, digits::face, 1024);
+    y += 218 + 22;
+    label(screen, fui::makeRect(0, y, full, 50), weekday, Large, fui::TextAlign::Center);
+    y += 50;
+  }
   const auto moon = lunar::fromSolar(local.tm_year + 1900, local.tm_mon + 1, local.tm_mday);
   lunar::yearName(moon.year, year, sizeof(year));
   std::snprintf(text, sizeof(text), "Âm lịch %d/%d%s · %s", moon.day, moon.month, moon.leap ? " nhuận" : "", year);
@@ -389,6 +461,20 @@ bool draw(GfxRenderer& renderer) {
     drawTasks(screen, y + 8, width, tasks);
   }
 
+  if (clock) {
+    // Without the saved page the digits could never change: show the day instead.
+    if (!savePage(renderer)) {
+      LOG_ERR("TODAY", "could not write %s", kPage);
+      return drawPage(renderer, false);
+    }
+    tm utc{};
+    gmtime_r(&now, &utc);
+    const int seconds = (local.tm_hour - utc.tm_hour) * 3600 + (local.tm_min - utc.tm_min) * 60;
+    const int days = local.tm_year != utc.tm_year ? local.tm_year - utc.tm_year : local.tm_yday - utc.tm_yday;
+    clockState = {kClockMagic, uint32_t(now / 60), uint32_t(now + 3600 - local.tm_min * 60 - local.tm_sec),
+                  days * 86400 + seconds, clockTop};
+    drawClock(renderer, clockState.shown);
+  }
   if (cache.painted != day) {
     cache.painted = day;
     saveCache(cache);
@@ -396,10 +482,47 @@ bool draw(GfxRenderer& renderer) {
   return true;
 }
 
-bool refreshDue() {
+bool draw(GfxRenderer& renderer) { return drawPage(renderer, true); }
+
+// The minute to show now. The one at fullAt belongs to the whole repaint.
+static uint32_t minuteNow() {
+  return std::min<uint32_t>(uint32_t(std::time(nullptr) + kRoundUp) / 60, clockState.fullAt / 60 - 1);
+}
+
+Tick tick() {
+  if (!clockLive()) return Tick::FullPage;
+  const int64_t now = std::time(nullptr);
+  // Also when the clock was set back.
+  if (now >= clockState.fullAt || now + 120 < int64_t(clockState.shown) * 60) {
+    clockState.magic = 0;
+    return Tick::FullPage;
+  }
+  return minuteNow() > clockState.shown ? Tick::Paint : Tick::TooEarly;
+}
+
+bool drawShownMinute(GfxRenderer& renderer) {
+  if (!loadPage(renderer)) {
+    clockState.magic = 0;
+    return false;
+  }
+  drawClock(renderer, clockState.shown);
+  return true;
+}
+
+bool drawNextMinute(GfxRenderer& renderer) {
+  if (!loadPage(renderer)) {
+    clockState.magic = 0;
+    return false;
+  }
+  clockState.shown = minuteNow();
+  drawClock(renderer, clockState.shown);
+  return true;
+}
+
+bool refreshDue(bool unattended) {
   tm local{};
   time_t now = 0;
-  return enabled() && localNow(local, now) && due(loadCache(), now);
+  return enabled() && localNow(local, now) && (!unattended || local.tm_hour % 6 == 0) && due(loadCache(), now);
 }
 
 void note(Issue issue, bool attempted) {
@@ -431,6 +554,12 @@ bool refresh(const std::function<bool()>& shouldAbort) {
 }
 
 uint32_t secondsToWake() {
+  if (clockLive()) {
+    const int64_t next = (int64_t(clockState.shown) + 1) * 60;
+    // The whole repaint reads the date, so it must not come early.
+    const int64_t at = next >= clockState.fullAt ? int64_t(clockState.fullAt) + 1 : next - kWakeLead;
+    return uint32_t(std::clamp<int64_t>(at - std::time(nullptr), 1, 120));
+  }
   tm local{};
   time_t now = 0;
   if (!enabled() || !localNow(local, now)) return 0;
@@ -451,6 +580,7 @@ bool wakeDue() {
   tm local{};
   time_t now = 0;
   if (!enabled() || !localNow(local, now)) return false;
+  if (clockWanted(local) && !clockLive()) return true;
   const Cache cache = loadCache();
   return cache.painted != dayOf(local) || (local.tm_hour >= kMorningHour && due(cache, now));
 }

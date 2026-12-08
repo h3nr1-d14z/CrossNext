@@ -160,6 +160,10 @@ constexpr uint32_t UNATTENDED_WAKE_MAGIC = 0x0FF1A3E7;
 // page that was open, and a timer wake must not paint over it.
 RTC_NOINIT_ATTR uint32_t todayShownMagic;
 constexpr uint32_t TODAY_SHOWN_MAGIC = 0x70DA4A11;
+// A power press that landed while a timer wake was busy with the Today screen.
+// The device restarts and treats it as the wake press it was meant to be.
+RTC_NOINIT_ATTR uint32_t pressedDuringTimerWakeMagic;
+constexpr uint32_t PRESSED_DURING_TIMER_WAKE_MAGIC = 0x70DAB007;
 
 // Definitions for SilentRestart.h. RTC_NOINIT survives ESP.restart() but not power loss.
 RTC_NOINIT_ATTR uint32_t silentRebootMagic;
@@ -621,6 +625,24 @@ CROSSPLAY_SLEEP_NORETURN static void startDeepSleepArmed(const uint64_t timerMic
   return seconds ? seconds * 1000000ULL : kTimerWakeMicros;
 }
 
+#if CROSSPLAY_CAN_ARM_TIMER
+static volatile bool powerPressedDuringTimerWake = false;
+static void IRAM_ATTR notePowerPress() { powerPressedDuringTimerWake = true; }
+
+static void watchPowerButton() {
+  const int8_t pin = BoardConfig::ACTIVE.input.power;
+  if (pin >= 0) attachInterrupt(pin, notePowerPress, BoardConfig::ACTIVE.input.powerActiveHigh ? RISING : FALLING);
+}
+
+static void restartIfPowerPressed() {
+  const int8_t pin = BoardConfig::ACTIVE.input.power;
+  if (pin >= 0) detachInterrupt(pin);
+  if (!powerPressedDuringTimerWake) return;
+  pressedDuringTimerWakeMagic = PRESSED_DURING_TIMER_WAKE_MAGIC;
+  ESP.restart();
+}
+#endif
+
 // Joins the last network and fetches, or says what stopped it.
 static today::Issue fetchToday() {
   using today::Issue;
@@ -666,8 +688,8 @@ static today::Issue fetchToday() {
 
 // Runs with the sleep screen already showing, so nobody waits for it. A press
 // of the power button gives up and lets the device finish going to sleep.
-static void refreshTodayScreen() {
-  if (!today::refreshDue()) return;
+static void refreshTodayScreen(bool unattended) {
+  if (!today::refreshDue(unattended)) return;
   const auto issue = fetchToday();
   using today::Issue;
   today::note(issue, issue == Issue::NotJoined || issue == Issue::NotLoaded);
@@ -896,7 +918,7 @@ void enterDeepSleep(bool fromTimeout = false, bool unattended = false, bool powe
   todayShownMagic = showingToday ? TODAY_SHOWN_MAGIC : 0;
   if (showingToday) {
     Frontlight.setOn(false);
-    refreshTodayScreen();
+    refreshTodayScreen(unattended);
   }
 
   if (isQuickResumeSleep) {
@@ -917,6 +939,9 @@ void enterDeepSleep(bool fromTimeout = false, bool unattended = false, bool powe
 
   halTiltSensor.deepSleep();
   display.deepSleep();
+#if CROSSPLAY_CAN_ARM_TIMER
+  if (unattended) restartIfPowerPressed();
+#endif
   powerprobe::beforeSleep();
   Storage.prepareForDeepSleep();
   LOG_DBG("MAIN", "Entering deep sleep");
@@ -924,7 +949,7 @@ void enterDeepSleep(bool fromTimeout = false, bool unattended = false, bool powe
   startDeepSleepArmed(resleepTimerMicros());
 }
 
-void setupDisplayAndFonts(bool seamless = false) {
+static void resolveDisplayController() {
 #if !FREEINK_MCU_C3
   // C3 resolves its controller in HalGPIO::begin() before SPI claims the
   // display pins. X4 Pro skips that C3-only path, so probe here before
@@ -937,7 +962,35 @@ void setupDisplayAndFonts(bool seamless = false) {
     }
   }
 #endif
+}
 
+#if CROSSPLAY_CAN_ARM_TIMER
+// The Today clock's minute wake: change the digits and go straight back down.
+// Returns only when this wake is for something else.
+static void tickTodayClock() {
+  if (todayShownMagic != TODAY_SHOWN_MAGIC) return;
+  const auto tick = today::tick();
+  if (tick == today::Tick::FullPage) return;
+  if (tick == today::Tick::Paint) {
+    resolveDisplayController();
+    display.begin(/*seamless=*/true);
+    renderer.begin();
+    if (!today::drawShownMinute(renderer)) return;
+    display.resumeFromFrameBuffer();
+    if (!today::drawNextMinute(renderer)) return;
+    display.displayBuffer(HalDisplay::FAST_REFRESH, /*turnOffScreen=*/true);
+    display.deepSleep();
+  }
+  halTiltSensor.deepSleep();
+  restartIfPowerPressed();
+  Frontlight.begin(0, 0, /*on=*/false);  // drives the light's pins low before they are held
+  Storage.prepareForDeepSleep();
+  startDeepSleepArmed(resleepTimerMicros());
+}
+#endif
+
+void setupDisplayAndFonts(bool seamless = false) {
+  resolveDisplayController();
   display.begin(seamless);
   renderer.begin();
   activityManager.begin();
@@ -1027,7 +1080,13 @@ void setup() {
 
   powerManager.begin();
 
-  const auto wakeupReason = gpio.getWakeupReason();
+  auto wakeupReason = gpio.getWakeupReason();
+#if CROSSPLAY_CAN_ARM_TIMER
+  if (pressedDuringTimerWakeMagic == PRESSED_DURING_TIMER_WAKE_MAGIC && !rebootedFromPanic)
+    wakeupReason = HalGPIO::WakeupReason::PowerButton;
+  pressedDuringTimerWakeMagic = 0;
+  if (wakeupReason == HalGPIO::WakeupReason::Timer) watchPowerButton();
+#endif
   // Sample the wake hold now — a click wake is released within milliseconds of
   // boot — but defer the sleep-or-boot decision until SETTINGS is loaded below:
   // click-to-wake is a setting, and an X4 battery power-off cuts all power, so
@@ -1054,11 +1113,22 @@ void setup() {
   // We need 6 open files concurrently when parsing a new chapter
   if (!Storage.begin()) {
     LOG_ERR("MAIN", "SD card initialization failed");
+#if CROSSPLAY_CAN_ARM_TIMER
+    // Nobody is there to read the error, and staying awake would empty the battery.
+    if (wakeupReason == HalGPIO::WakeupReason::Timer) {
+      restartIfPowerPressed();
+      Frontlight.begin(0, 0, /*on=*/false);
+      startDeepSleepArmed(300 * 1000000ULL);
+    }
+#endif
     bootguard::rejectBoot();
     setupDisplayAndFonts(isSilentReboot);
     activityManager.goToFullScreenMessage("SD card error", EpdFontFamily::BOLD);
     return;
   }
+#if CROSSPLAY_CAN_ARM_TIMER
+  if (wakeupReason == HalGPIO::WakeupReason::Timer) tickTodayClock();
+#endif
   // A virgin card has no /.crosspoint until the first PersistableStore save
   // happens to run (that path mkdirs for itself), and every plain HalFile
   // writer -- the game saves, the player identity -- just opens into it and

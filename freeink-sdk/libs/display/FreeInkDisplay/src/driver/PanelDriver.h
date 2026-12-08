@@ -197,6 +197,12 @@ class PanelDriver {
   // --- optional, controller-specific hooks (no-op by default) ---
   virtual void requestResync(uint8_t settlePasses) { (void)settlePasses; }
   virtual void skipInitialResync() {}
+  // After begin(): `onPanel` is exactly what the glass shows, so the next Fast
+  // paint may be differential instead of a clearing one.
+  virtual void resumeFrom(EpdBus& bus, const uint8_t* onPanel) {
+    skipInitialResync();
+    cleanupGrayscaleBuffers(bus, onPanel);
+  }
   // Content-polarity hint: true while the facade is rendering inverted (dark
   // background) frames. Differential drivers idle unchanged pixels, so on a
   // dark background the residue of every white->black transition parks in the

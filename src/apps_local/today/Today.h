@@ -4,9 +4,10 @@
 
 class GfxRenderer;
 
-// The "Today" sleep screen, a tear-off calendar page: date and lunar date,
-// Hanoi weather and what is left to do. It repaints itself at midnight and fetches fresh
-// weather at six, so the panel never shows yesterday in the morning.
+// The "Today" sleep screen: a large clock, the date and lunar date, Hanoi
+// weather and what is left to do. The clock runs from six to midnight: the
+// device wakes every minute to change the digits, and every hour to repaint the
+// whole page. At night and on a low battery the day of the month takes its place.
 namespace today {
 bool enabled();
 
@@ -14,8 +15,18 @@ bool enabled();
 // clock is not set, so there is no date to show.
 bool draw(GfxRenderer& renderer);
 
-// The weather is old enough to fetch, and the last try was not just now.
-bool refreshDue();
+// A wake for the next minute, handled before the settings are read. FullPage
+// means it is not one: carry on with the ordinary timer wake.
+enum class Tick : uint8_t { FullPage, TooEarly, Paint };
+Tick tick();
+// The page with the minute on the panel, then with the one to show now. False
+// when the page saved by draw() cannot be read.
+bool drawShownMinute(GfxRenderer& renderer);
+bool drawNextMinute(GfxRenderer& renderer);
+
+// The weather is old enough to fetch, and the last try was not just now. With
+// nobody there, only every six hours.
+bool refreshDue(bool unattended);
 // Why there is no weather yet. Shown in its place.
 enum class Issue : uint8_t { None, NoNetwork, NotJoined, NotLoaded, LowBattery, Stopped };
 // `attempted` holds off the next try, so a place without Wi-Fi is not retried

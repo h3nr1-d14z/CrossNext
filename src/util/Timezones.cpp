@@ -123,12 +123,14 @@ constexpr TimezoneInfo TABLE[] = {
 };
 constexpr size_t TABLE_COUNT = sizeof(TABLE) / sizeof(TABLE[0]);
 constexpr uint8_t UTC_INDEX = 17;
-constexpr uint8_t DEFAULT_INDEX = 104;
+constexpr uint8_t PUNTA_ARENAS_INDEX = 104;
 constexpr uint8_t SANTIAGO_INDEX = 12;
+constexpr uint8_t HANOI_INDEX = 35;  // used until a zone is chosen
+static_assert(std::string_view(TABLE[HANOI_INDEX].posixTz) == "ICT-7");
 static_assert(std::string_view(TABLE[SANTIAGO_INDEX].name) == "Santiago");
-static_assert(std::string_view(TABLE[DEFAULT_INDEX].name) == "Punta Arenas" &&
-                  std::string_view(TABLE[DEFAULT_INDEX].posixTz) == "UTC3" && TABLE[DEFAULT_INDEX].stdOffsetQ == -12,
-              "Default clock zone must remain Punta Arenas (UTC-03:00)");
+static_assert(std::string_view(TABLE[PUNTA_ARENAS_INDEX].name) == "Punta Arenas" &&
+                  std::string_view(TABLE[PUNTA_ARENAS_INDEX].posixTz) == "UTC3" && TABLE[PUNTA_ARENAS_INDEX].stdOffsetQ == -12,
+              "The picker moves this row: Punta Arenas (UTC-03:00)");
 static_assert(TABLE[UTC_INDEX].stdOffsetQ == 0, "UTC_INDEX must point at the UTC entry");
 static_assert(TABLE_COUNT < 255, "255 is the 'never chosen' sentinel in clockTimezone");
 
@@ -138,14 +140,14 @@ const TimezoneInfo* table() { return TABLE; }
 size_t count() { return TABLE_COUNT; }
 
 uint8_t pickerZoneAt(uint8_t row) {
-  if (row == SANTIAGO_INDEX + 1) return DEFAULT_INDEX;
-  if (row > SANTIAGO_INDEX + 1 && row <= DEFAULT_INDEX) return row - 1;
+  if (row == SANTIAGO_INDEX + 1) return PUNTA_ARENAS_INDEX;
+  if (row > SANTIAGO_INDEX + 1 && row <= PUNTA_ARENAS_INDEX) return row - 1;
   return row;
 }
 
 uint8_t pickerRowForZone(uint8_t zone) {
-  if (zone == DEFAULT_INDEX) return SANTIAGO_INDEX + 1;
-  if (zone > SANTIAGO_INDEX && zone < DEFAULT_INDEX) return zone + 1;
+  if (zone == PUNTA_ARENAS_INDEX) return SANTIAGO_INDEX + 1;
+  if (zone > SANTIAGO_INDEX && zone < PUNTA_ARENAS_INDEX) return zone + 1;
   return zone;
 }
 
@@ -167,7 +169,7 @@ uint8_t activeIndex() {
       if (TABLE[i].stdOffsetQ == legacyQ) return static_cast<uint8_t>(i);
     }
   }
-  return DEFAULT_INDEX;
+  return HANOI_INDEX;
 }
 
 void formatOffset(const uint8_t index, char* buf, const size_t bufSize) {
