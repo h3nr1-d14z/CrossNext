@@ -19,7 +19,7 @@ Firmware riêng cho máy đọc sách **Xteink X4 Pro**: gọn nhẹ, chỉ gi�
   Dòng thường là ngày âm, dòng có `DL` là ngày dương.
 
 **Màn hình chờ Today**
-- Đồng hồ lớn chạy cả ngày đêm (pin dưới 20% thì ngày tháng thế chỗ), ngày dương và âm, ngày lễ sắp tới, thời tiết và chất lượng không khí Hà Nội (AQI kiểu Mỹ, trên 150 thì nhắc đeo khẩu trang), việc cần làm
+- Mức pin, đồng hồ lớn chạy cả ngày đêm (pin dưới 20% thì ngày tháng thế chỗ), ngày dương và âm, ngày lễ sắp tới, thời tiết và chất lượng không khí Hà Nội (AQI kiểu Mỹ, trên 150 thì nhắc đeo khẩu trang), việc cần làm
 - Giá Bitcoin và vàng SJC kèm đường giá một tuần, cập nhật ba giờ một lần. Đổi trong **Apps → Prices**: tối đa bốn thứ, gồm coin, vàng, bạc, USD, VN-Index và mã cổ phiếu Việt Nam
 - Lịch hẹn Google Calendar và việc Google Tasks, đồng bộ hai chiều với To Do ([cách bật](tools_local/google-sync/README.md))
 - Tự sang ngày lúc nửa đêm, tự lấy thời tiết lúc 6 giờ sáng qua Wi-Fi đã lưu

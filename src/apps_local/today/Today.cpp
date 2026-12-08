@@ -390,6 +390,21 @@ const char* issueText(Issue issue) {
   }
 }
 
+// Right-aligned and 28px tall; white on black when it is time to charge.
+void drawBattery(toybox::Screen& s, int right, int top, int percent) {
+  const bool low = percent < 30;
+  const auto color = low ? fui::Color::White : fui::Color::Black;
+  const auto paint = fui::Paint::solid(color);
+  char text[8];
+  std::snprintf(text, sizeof(text), "%d%%", percent);
+  if (low) s.target().fill(fui::makeRect(right - 98, top, 98, 28), dashboard::ink, 6);
+  const int end = right - (low ? 8 : 0), x = end - (percent < 100 ? 84 : 90);
+  s.target().stroke(fui::makeRect(x, top + 7, 26, 14), paint, 2, 3);
+  s.target().fill(fui::makeRect(x + 26, top + 11, 3, 6), paint);
+  s.target().fill(fui::makeRect(x + 4, top + 11, std::max(2, 18 * percent / 100), 6), paint);
+  label(s, fui::makeRect(end - 54, top, 54, 28), text, Small, fui::TextAlign::Right, color);
+}
+
 // Right-aligned, up from the bottom: the air, rain, temperatures and the sky.
 void drawWeatherToday(toybox::Screen& s, int left, int bottom, int width, const Forecast& now, int air) {
   char text[32];
@@ -597,6 +612,7 @@ static bool drawPage(GfxRenderer& renderer, bool withClock) {
 
   char text[64], name[96];
   const bool clock = withClock && clockWanted();
+  const int battery = std::min<int>(powerManager.getBatteryPercentage(), 100);
   const char* weekday = kWeekdays[readingstats::weekday(day)];
   const auto moon = lunar::fromSolar(local.tm_year + 1900, local.tm_mon + 1, local.tm_mday);
   const auto* weatherNow = forecastFor(cache, day);
@@ -614,9 +630,8 @@ static bool drawPage(GfxRenderer& renderer, bool withClock) {
                    true);
     std::snprintf(text, sizeof(text), "tháng %d", local.tm_mon + 1);
     label(screen, fui::makeRect(left, y + 160, column, 32), text, Text, right);
-    y += 210;
-    target.fill(fui::makeRect(full - kMargin - 40, y, 40, 4), dashboard::ink);
-    y += 16;
+    drawBattery(screen, full - kMargin, y + 196, battery);
+    y += 228;
   } else {
     // No clock on a low battery: the day takes its place.
     const auto centre = fui::TextAlign::Center;
@@ -632,6 +647,7 @@ static bool drawPage(GfxRenderer& renderer, bool withClock) {
   label(screen, fui::makeRect(left, y, column, 28), moon.leap ? "Âm nhuận" : "Âm lịch", Small, right);
   std::snprintf(text, sizeof(text), "%d/%d", moon.day, moon.month);
   label(screen, fui::makeRect(left, y + 28, column, 38), text, Strong, right);
+  if (!clock) drawBattery(screen, full - kMargin, y + 84, battery);
   if (weatherNow) {
     drawWeatherToday(screen, left, clockBottom, column, *weatherNow, airAt(cache, now));
   } else {
