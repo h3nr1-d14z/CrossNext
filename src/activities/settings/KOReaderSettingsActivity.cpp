@@ -52,7 +52,7 @@ void KOReaderSettingsActivity::activateIndex(const int index) {
   app.clearTapFlash();
   if (index == 0) {
     startActivityForResult(std::make_unique<KeyboardEntryActivity>(renderer, mappedInput, tr(STR_KOREADER_USERNAME),
-                                                                   KOREADER_STORE.getUsername(), 64, InputType::Text),
+                                                                   KOREADER_STORE.getUsername(), 64, InputType::Plain),
                            [this](const ActivityResult& result) {
                              if (!result.isCancelled) {
                                const auto& kb = std::get<KeyboardResult>(result.data);
@@ -62,7 +62,7 @@ void KOReaderSettingsActivity::activateIndex(const int index) {
                            });
   } else if (index == 1) {
     startActivityForResult(std::make_unique<KeyboardEntryActivity>(renderer, mappedInput, tr(STR_KOREADER_PASSWORD),
-                                                                   KOREADER_STORE.getPassword(), 64, InputType::Text),
+                                                                   KOREADER_STORE.getPassword(), 64, InputType::Plain),
                            [this](const ActivityResult& result) {
                              if (!result.isCancelled) {
                                const auto& kb = std::get<KeyboardResult>(result.data);

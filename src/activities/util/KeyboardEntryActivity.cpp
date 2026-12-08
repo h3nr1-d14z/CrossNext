@@ -9,6 +9,7 @@
 #include <algorithm>
 #include <cstring>
 
+#include "CrossPointSettings.h"
 #include "HapticFeedback.h"
 #include "KeyboardLayoutSet.h"
 #include "MappedInputManager.h"
@@ -135,18 +136,9 @@ const fui::KeyboardLayout URL_SNIPPET_LAYOUT{URL_SNIP_ROWS, 4};
 void KeyboardEntryActivity::onEnter() {
   Activity::onEnter();
   cursorPos = text.length();
-  // URL layers are EN-arranged app tables; everything else opens on the UI
-  // language's layout.
-  cardLayouts = inputType == InputType::Url ? 0 : keyboard_layouts::scanCardLayouts();
-  const auto selected =
-      inputType == InputType::Url ? keyboard_layouts::Selection{} : keyboard_layouts::startingSelection(cardLayouts);
-  layoutId = selected.builtin;
-  layoutLanguage = selected.language;
-  useLanguageKeyboard = selected.external && languageKeyboard.load(layoutLanguage);
-  if (useLanguageKeyboard && pinyin.begin(layoutLanguage)) languageKeyboard.candidates(pinyin);
-  const uint16_t enabledLayouts = keyboard_layouts::enabled();
-  showLangKey = useLanguageKeyboard || (enabledLayouts & (enabledLayouts - 1)) != 0 ||
-                (SETTINGS.keyboardLanguageLayouts & cardLayouts) != 0;
+  // Vietnamese is typed on the English keys; the globe key switches.
+  showLangKey = inputType == InputType::Text;
+  layoutLanguage = showLangKey && SETTINGS.keyboardTelex ? Language::VI : Language::EN;
   shifted = false;
   symbols = false;
   urlPanel = false;
@@ -275,7 +267,7 @@ void KeyboardEntryActivity::insertUtf8(const char* out) {
   // field so the final accent/dakuten can compose at the character limit.
   std::string candidate = text;
   candidate.insert(cursorPos, out);
-  const bool normalize = inputType == InputType::Text;
+  const bool normalize = inputType == InputType::Text || inputType == InputType::Plain;
   size_t nextCursor = cursorPos + strlen(out);
   if (normalize) {
     const auto prefix = utf8ComposeNfc(candidate.substr(0, nextCursor));
@@ -337,25 +329,10 @@ bool KeyboardEntryActivity::activateValue(const int16_t value, const bool longPr
       RenderLock lock;
       delPressCount = 0;
       hintVisible = false;
-      auto next = keyboard_layouts::nextSelection({layoutId, layoutLanguage, useLanguageKeyboard}, cardLayouts);
-      if (next.language == layoutLanguage && next.external == useLanguageKeyboard) return false;
-      if (pinyin.spelling()[0]) insertUtf8(pinyin.spelling());
-      for (unsigned n = 0; n < getLanguageCount() + keyboard_layouts::COUNT; ++n) {
-        pinyin.close();
-        languageKeyboard.clear();
-        if (!next.external || languageKeyboard.load(next.language)) {
-          layoutId = next.builtin;
-          layoutLanguage = next.language;
-          useLanguageKeyboard = next.external;
-          if (useLanguageKeyboard && pinyin.begin(layoutLanguage)) languageKeyboard.candidates(pinyin);
-          shifted = symbols = false;
-          clampSelection();
-          return true;
-        }
-        cardLayouts &= ~keyboard_layouts::languageBit(next.language);
-        next = keyboard_layouts::nextSelection(next, cardLayouts);
-      }
-      return false;
+      SETTINGS.keyboardTelex = layoutLanguage != Language::VI;
+      layoutLanguage = SETTINGS.keyboardTelex ? Language::VI : Language::EN;
+      SETTINGS.saveToFile();
+      return true;
     }
     case URL_PANEL_KEY:
       delPressCount = 0;
@@ -401,7 +378,10 @@ bool KeyboardEntryActivity::activateValue(const int16_t value, const bool longPr
         if (changed) languageKeyboard.candidates(pinyin);
         return changed;
       }
-      insertUtf8(out);
+      if (typesVietnamese() && !symbols && telex::isLetter(out[0]) && !out[1])
+        telexInput.type(text, cursorPos, out[0], maxLength);
+      else
+        insertUtf8(out);
       if (shifted && !symbols &&
           (!useLanguageKeyboard || (layoutLanguage != Language::JA && layoutLanguage != Language::TH))) {
         shifted = false;  // shift auto-releases after one character
@@ -1190,6 +1170,7 @@ void KeyboardEntryActivity::render(RenderLock&&) {
   const int bottomEdge = hasTouch ? pageHeight : pageHeight - metrics.buttonHintsHeight;
   props.bottomHitOverflow = static_cast<int16_t>(std::max(0, bottomEdge - keysRect.bottom()));
   keyboardview::style(props, layer.shifted, layer.symbols || layer.urlPanel, layer.language);
+  if (showLangKey) props.spaceLabel = layer.language == Language::VI ? "Tiếng Việt" : "English";
   fui::keyboard(frame, keysRect, props);
   const auto popupBounds = UITheme::getContentArea(renderer);
   alternates.draw(frame, fui::makeRect(popupBounds.x, popupBounds.y, popupBounds.width, popupBounds.height), ACTION_KEY,
@@ -1212,7 +1193,7 @@ void KeyboardEntryActivity::render(RenderLock&&) {
 }
 
 void KeyboardEntryActivity::onComplete(std::string text) {
-  if (inputType == InputType::Text) text = utf8ComposeNfc(text);
+  if (inputType == InputType::Text || inputType == InputType::Plain) text = utf8ComposeNfc(text);
   setResult(KeyboardResult{std::move(text), passwordVisible});
   finish();
 }

@@ -9,12 +9,14 @@
 #include <utility>
 
 #include "../../apps_local/ui/KeyboardAlternates.h"
+#include "../../apps_local/ui/Telex.h"
 #include "LanguageKeyboard.h"
 #include "PinyinInput.h"
 #include "activities/Activity.h"
 #include "util/ButtonNavigator.h"
 
-enum class InputType { Text, Password, Url };
+// Plain is text that is typed as is, such as a user name: no Vietnamese.
+enum class InputType { Text, Password, Url, Plain };
 
 // Text entry on the FreeInkUI keyboard component: the SDK layout tables and
 // keyboard() do the key rendering and hit-rect registration, InteractionBuffer
@@ -53,7 +55,6 @@ class KeyboardEntryActivity : public Activity {
   // app-defined tables in the .cpp.
   freeink::ui::KeyboardLayoutId layoutId = freeink::ui::KeyboardLayoutId::QwertyEn;
   Language layoutLanguage = Language::EN;
-  uint64_t cardLayouts = 0;
   // Asks the SDK for a layout variant with the language key. Only the Latin
   // layouts honour it; the Cyrillic, Hebrew and Arabic tables carry the key
   // either way.
@@ -64,6 +65,9 @@ class KeyboardEntryActivity : public Activity {
   LanguageKeyboard languageKeyboard;
   bool useLanguageKeyboard = false;
   PinyinInput pinyin;
+  telex::Input telexInput;
+  // Vietnamese uses the English keys.
+  bool typesVietnamese() const { return inputType == InputType::Text && layoutLanguage == Language::VI; }
   bool shifted = false;
   bool symbols = false;
   bool urlPanel = false;  // URL snippet panel replaces the letter layer

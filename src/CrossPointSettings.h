@@ -378,6 +378,7 @@ class CrossPointSettings : public PersistableStore<CrossPointSettings> {
   uint8_t libraryDisplay = 7;     // Finished books, series and genre.
   uint8_t libraryFileTypes = 15;  // EPUB, XTC/XTCH, TXT and Markdown.
   uint8_t weekStartsSunday = 0;
+  uint8_t keyboardTelex = 1;  // Vietnamese typing, switched with the keyboard's globe key
   uint8_t readingFormats = 7;
   enum HOME_LAYOUT { HOME_FRAMED = 0, HOME_CAROUSEL, HOME_BOOX, HOME_LICORICE, HOME_LAYOUT_COUNT };
   uint8_t homeLayout = HOME_FRAMED;

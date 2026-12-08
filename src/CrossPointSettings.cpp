@@ -129,6 +129,7 @@ void CrossPointSettings::toJson(JsonDocument& doc) const {
   doc["libraryDisplay"] = libraryDisplay;
   doc["libraryFileTypes"] = libraryFileTypes;
   doc["weekStartsSunday"] = weekStartsSunday;
+  doc["keyboardTelex"] = keyboardTelex;
   doc["readingFormats"] = readingFormats;
   doc["homeLayout"] = homeLayout;
   doc["homeCoverLoadingMask"] = homeCoverLoadingMask;
@@ -381,6 +382,7 @@ bool CrossPointSettings::fromJson(JsonVariantConst doc) {
   libraryDisplay = uint8_t(doc["libraryDisplay"] | 7) & 7;
   libraryFileTypes = uint8_t(doc["libraryFileTypes"] | 15) & 15;
   weekStartsSunday = (doc["weekStartsSunday"] | 0) == 1 ? 1 : 0;
+  keyboardTelex = (doc["keyboardTelex"] | 1) == 1 ? 1 : 0;
   readingFormats = uint8_t(doc["readingFormats"] | 7) & 63;
   homeLayout = uint8_t(doc["homeLayout"] | HOME_FRAMED);
   const int coverMask = doc["homeCoverLoadingMask"] | int(1u << HOME_LICORICE);

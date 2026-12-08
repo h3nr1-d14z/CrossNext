@@ -420,19 +420,6 @@ bool Alternates::open(const fui::KeyboardKey& key, Language language, fui::Rect 
       }
     }
   }
-  if (language == Language::VI) {
-    const char letter = key.output[0];
-    if (genericLetters && !key.output[1] && ((letter >= 'a' && letter <= 'z') || (letter >= 'A' && letter <= 'Z')) &&
-        !std::strchr("aeiouyAEIOUY", letter)) {
-      static constexpr uint16_t tones[] = {0x300, 0x301, 0x303, 0x309, 0x323};
-      for (const auto tone : tones) {
-        char value[16] = {letter};
-        *utf8AppendCodepoint(value + 1, tone) = 0;
-        utf8ComposeNfcInPlace(value);
-        add(value, std::strlen(value));
-      }
-    }
-  }
   if (count_ < 2) {
     reset();
     return false;

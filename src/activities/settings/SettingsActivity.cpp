@@ -24,7 +24,6 @@
 #include "FontDownloadActivity.h"
 #include "HomeButtonSettingsActivity.h"
 #include "KOReaderSettingsActivity.h"
-#include "KeyboardLayoutsActivity.h"
 #include "MappedInputManager.h"
 #include "OpdsServerListActivity.h"
 #include "OtaUpdateActivity.h"
@@ -87,7 +86,6 @@ int settingsGroup(const SettingInfo& s, int category) {
     return 1;
   }
   if (category == 2) {
-    if (s.action == SettingAction::KeyboardLayouts) return 3;
     if (s.valuePtr == &CrossPointSettings::touchScreenLocked ||
         s.valuePtr == &CrossPointSettings::touchReaderControls || s.valuePtr == &CrossPointSettings::pageTurnGesture ||
         s.valuePtr == &CrossPointSettings::previousPageGesture ||
@@ -298,7 +296,6 @@ void SettingsActivity::rebuildSettingsLists() {
   systemSettings.push_back(SettingInfo::Action(StrId::STR_SD_FIRMWARE_UPDATE, SettingAction::SdFirmwareUpdate));
   systemSettings.push_back(SettingInfo::Action(StrId::STR_PLUGINS, SettingAction::Plugins));
   systemSettings.push_back(SettingInfo::Action(StrId::STR_CROSSINK_IMPORT, SettingAction::ImportCrossInk));
-  systemSettings.push_back(SettingInfo::Action(StrId::STR_KEYBOARD_LAYOUTS, SettingAction::KeyboardLayouts));
   systemSettings.push_back(SettingInfo::Action(StrId::STR_ABOUT, SettingAction::About));
   // The fork's own System rows go last, under every upstream row, so a reader
   // looking for a CrossPoint setting never scrolls past one of ours to reach
@@ -330,7 +327,6 @@ void SettingsActivity::rebuildSettingsLists() {
                             ? &librarySettings
                         : group == 3 ? &connectivitySettings
                                      : nullptr;
-    if (it->action == SettingAction::KeyboardLayouts) destination = &controlsSettings;
     if (group == 5 && !destination) destination = &deviceSettings;
     if (destination) {
       destination->push_back(std::move(*it));
@@ -867,13 +863,6 @@ void SettingsActivity::toggleCurrentSetting() {
           startActivityForResult(std::move(activity), resultHandler);
         else
           LOG_ERR("SETTINGS", "OOM: plugin catalog");
-        break;
-      case SettingAction::KeyboardLayouts:
-        if (auto activity = makeUniqueNoThrow<KeyboardLayoutsActivity>(renderer, mappedInput)) {
-          startActivityForResult(std::move(activity), nullptr);
-        } else {
-          LOG_ERR("SETTINGS", "OOM: KeyboardLayoutsActivity");
-        }
         break;
       case SettingAction::About:
         if (auto activity = makeUniqueNoThrow<AboutActivity>(renderer, mappedInput)) {

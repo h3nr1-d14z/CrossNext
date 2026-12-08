@@ -86,8 +86,6 @@ inline freeink::ui::BitmapRef rowIcon(StrId name) {
       return freeink::ui::bitmapFromIcon(navicons::MangaRow64);
     case StrId::STR_XTC_INVERT_DIRECTION:
       return Invert;
-    case StrId::STR_KEYBOARD_LAYOUTS:
-      return Keyboard;
     case StrId::STR_SHOW_HIDDEN_FILES:
       return FolderHidden;
     case StrId::STR_LIBRARY_USE_METADATA:

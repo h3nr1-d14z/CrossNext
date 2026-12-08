@@ -31,7 +31,6 @@ enum class SettingAction {
   DownloadFonts,
   TextSettings,
   Plugins,
-  KeyboardLayouts,
   HomeButton,
   HomeMenu,
   QuickSettings,

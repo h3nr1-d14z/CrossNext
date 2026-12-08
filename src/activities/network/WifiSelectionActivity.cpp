@@ -449,7 +449,7 @@ void WifiSelectionActivity::promptHiddenSsid() {
   // Suppress rendering during the activity transition (see render()).
   state = WifiSelectionState::HIDDEN_SSID_ENTRY;
   auto keyboard =
-      makeUniqueNoThrow<KeyboardEntryActivity>(renderer, mappedInput, tr(STR_ENTER_WIFI_SSID), "", 32, InputType::Text);
+      makeUniqueNoThrow<KeyboardEntryActivity>(renderer, mappedInput, tr(STR_ENTER_WIFI_SSID), "", 32, InputType::Plain);
   if (!keyboard) {
     LOG_ERR("WIFI", "OOM: SSID keyboard");
     state = WifiSelectionState::NETWORK_LIST;
