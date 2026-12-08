@@ -14,6 +14,13 @@ NOTES="${1:?usage: publish_lite.sh \"what changed\" [--dry-run]}"
 version=$(sed -n '/^\[crossplay\]/,/^\[/s/^version *= *//p' platformio.ini)
 [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "cannot read the version from platformio.ini"; exit 1; }
 grep -aqF "CrossNext-ESP32-$version" "$BIN" || { echo "$BIN is not $version: build first"; exit 1; }
+# The next version is one step from the published one: see "Đánh số phiên bản" in README.md.
+last=$(gh release view --repo "$REPO" --json tagName --jq .tagName)
+IFS=. read -r major minor patch <<< "${last#v}"
+case "$version" in
+  "$major.$minor.$((patch + 1))" | "$major.$((minor + 1)).0" | "$((major + 1)).0.0") ;;
+  *) echo "$version does not follow $last: use $major.$minor.$((patch + 1)), $major.$((minor + 1)).0 or $((major + 1)).0.0"; exit 1 ;;
+esac
 size=$(wc -c < "$BIN" | tr -d ' ')
 (( size <= SLOT )) || { echo "$size bytes does not fit the $SLOT byte slot"; exit 1; }
 

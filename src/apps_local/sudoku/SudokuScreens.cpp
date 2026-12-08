@@ -8,6 +8,7 @@
 #include "../ui/CardPanels.h"
 #include "../ui/FitText.h"
 #include "../ui/PuzzleArt.h"
+#include "SudokuDigits.h"
 #include "SudokuLabels.h"
 
 namespace sudokuui {
@@ -38,9 +39,8 @@ void digit(toybox::Screen& s, fui::Rect r, int value, bool inverse = false, int 
   pixelui::text(s.target(), r, text, font, inverse ? fui::Color::White : fui::Color::Black, fui::TextAlign::Center);
 }
 struct Layout {
-  fui::Rect grid, pad, tools, prompt, menu, level;
+  fui::Rect grid, status, pad, tools;
   int cell;
-  bool wide;
 };
 Layout layout(const fui::DeviceContext& d) {
   const auto safe = d.safeRect();
@@ -48,72 +48,58 @@ Layout layout(const fui::DeviceContext& d) {
   const int x = safe.x + 12, top = wide ? safe.y + 68 : pixelui::geometry(d).body.y, bottom = safe.bottom() - 8,
             w = safe.width - 24;
   Layout g{};
-  g.wide = wide;
   if (wide) {
-    g.cell = std::min((w * 49 / 100) / 9, (bottom - top - 30) / 9);
-    g.grid = rect(x, top + 30, g.cell * 9, g.cell * 9);
+    g.cell = std::min((w * 49 / 100) / 9, (bottom - top) / 9);
+    g.grid = rect(x, top, g.cell * 9, g.cell * 9);
     const int right = g.grid.right() + 18, rw = safe.right() - 12 - right;
-    g.level = rect(x, top, g.grid.width, 26);
-    g.pad = rect(right, top, rw, 150);
-    g.tools = rect(right, top + 162, rw, 56);
-    g.prompt = rect(right, top + 230, rw, bottom - top - 298);
-    g.menu = rect(right, bottom - 58, rw, 58);
+    g.status = rect(right, top, rw, 56);
+    g.tools = rect(right, bottom - 64, rw, 64);
+    g.pad = rect(right, g.status.bottom() + 8, rw, g.tools.y - g.status.bottom() - 18);
   } else {
-    g.cell = std::min(w / 9, (bottom - top - 28 - 208) / 9);
-    g.level = rect(x, top, w, 28);
-    g.grid = rect(x + (w - g.cell * 9) / 2, top + 30, g.cell * 9, g.cell * 9);
-    g.pad = rect(x, g.grid.bottom() + 12, w, 48);
-    g.tools = rect(x, g.pad.bottom() + 12, w, 52);
-    g.menu = rect(x, bottom - 52, w, 52);
-    g.prompt = rect(x, g.tools.bottom() + 6, w, g.menu.y - g.tools.bottom() - 12);
+    g.cell = std::min(w / 9, (bottom - top - 220) / 9);
+    g.grid = rect(x + (w - g.cell * 9) / 2, top, g.cell * 9, g.cell * 9);
+    g.status = rect(x, g.grid.bottom() + 4, w, 32);
+    g.tools = rect(x, bottom - 60, w, 60);
+    g.pad = rect(x, g.status.bottom() + 4, w, g.tools.y - g.status.bottom() - 14);
   }
   return g;
 }
-void brackets(toybox::Screen& s, fui::Rect r, bool inverse = false) {
-  const int arm = std::max(5, r.width / 5);
-  const auto ink = inverse ? white : black;
-  r = r.inset({3, 3, 3, 3});
-  for (int n = 0; n < 4; ++n) {
-    const int x = n % 2 ? r.right() - arm : r.x, y = n / 2 ? r.bottom() - 3 : r.y;
-    s.target().fill(rect(x, y, arm, 3), ink);
-    s.target().fill(rect(n % 2 ? r.right() - 3 : r.x, n / 2 ? r.bottom() - arm : r.y, 3, arm), ink);
-  }
-}
-void grid(toybox::Screen& s, fui::Rect area, const sk::Game& game, int selected = sk::kNoCell, int held = sk::kNoCell,
-          bool active = false, sk::EntryTool tool = sk::EntryTool::Digit, bool showMatches = true) {
+void grid(toybox::Screen& s, fui::Rect area, const sk::Game& game, int selected = sk::kNoCell, int highlight = 0) {
   const int cell = std::min(int(area.width), int(area.height)) / 9;
   const int x = area.x + (area.width - cell * 9) / 2, y = area.y + (area.height - cell * 9) / 2;
+  const bool small = cell < 40;
   for (int n = 0; n < 81; ++n) {
     const auto r = rect(x + n % 9 * cell, y + n / 9 * cell, cell, cell);
     const int value = sk::valueAt(game, n);
-    const bool inverse = (tool == sk::EntryTool::Erase && value != 0 && !sk::isGiven(game, n)) ||
-                         (tool == sk::EntryTool::Digit && n == selected && value != 0);
-    if (inverse) s.target().fill(r, black);
-    const auto checked = tool == sk::EntryTool::Check ? sk::checkEntry(game, n) : sk::CellCheck::None;
-    const bool feedback = checked != sk::CellCheck::None;
-    const int markSize = std::clamp(cell / 3, 10, 18);
-    const auto number = feedback ? rect(r.x + 1, r.y, cell * 3 / 5, cell) : r;
-    if (value) digit(s, number, value, inverse, cell >= 34 ? 1 : 0);
-    if (feedback) {
-      const int mx = r.right() - markSize - 5, my = r.y + 7;
-      if (checked == sk::CellCheck::Correct) {
-        s.target().line({int16_t(mx), int16_t(my + markSize / 2)}, {int16_t(mx + markSize / 3), int16_t(my + markSize)},
-                        3, black);
-        s.target().line({int16_t(mx + markSize / 3), int16_t(my + markSize)}, {int16_t(mx + markSize), int16_t(my)}, 3,
-                        black);
-      } else {
-        s.target().line({int16_t(mx), int16_t(my)}, {int16_t(mx + markSize), int16_t(my + markSize)}, 3, black);
-        s.target().line({int16_t(mx + markSize), int16_t(my)}, {int16_t(mx), int16_t(my + markSize)}, 3, black);
+    char text[2] = {char('0' + value), 0};
+    // The puzzle's own numbers are heavy, the player's light.
+    if (value)
+      numerals::draw(s.target(), r.inset({2, 2, 2, 2}), text, fui::Color::Black,
+                     sk::isGiven(game, n) ? sudokudigits::clue : sudokudigits::entry, small ? 700 : 1024);
+    else if (!small) {
+      const auto notes = sk::visibleNotes(game, n);
+      const int third = (cell - 8) / 3;
+      for (int d = 1; d <= 9; ++d) {
+        if (!(notes & sk::bitFor(d))) continue;
+        text[0] = char('0' + d);
+        numerals::draw(s.target(), rect(r.x + 5 + (d - 1) % 3 * third, r.y + 5 + (d - 1) / 3 * third, third, third),
+                       text, fui::Color::Black, sudokudigits::note, 1024);
       }
     }
-    if (tool == sk::EntryTool::Digit && (n == held || (active && showMatches && value == game.armed && n != selected)))
-      brackets(s, r, inverse);
+    if (small) continue;
+    if (value && value == highlight && n != selected) s.target().stroke(r.inset({5, 5, 4, 4}), black, 2, 10);
+    // Repeated in its row, column or box.
+    if (!sk::isGiven(game, n) && sk::isClashing(game, n))
+      s.target().line({int16_t(r.x + 8), int16_t(r.bottom() - 8)}, {int16_t(r.right() - 8), int16_t(r.y + 8)}, 3,
+                      black);
   }
   for (int n = 0; n <= 9; ++n) {
     const int weight = n % 3 == 0 ? 4 : 1;
     s.target().fill(rect(x + n * cell - (n == 9 ? weight : 0), y, weight, cell * 9), black);
     s.target().fill(rect(x, y + n * cell - (n == 9 ? weight : 0), cell * 9, weight), black);
   }
+  if (selected >= 0 && selected < sk::kCells)
+    s.target().stroke(rect(x + selected % 9 * cell, y + selected / 9 * cell, cell + 1, cell + 1), black, 6);
 }
 constexpr sk::Game sample() {
   sk::Game game{};
@@ -164,18 +150,15 @@ bool cellAt(const fui::DeviceContext& d, int x, int y, int& n) {
 }
 fui::Rect padKeyRect(const fui::DeviceContext& d, int value) {
   const auto g = layout(d);
-  const int n = value - 1;
-  if (g.wide) {
-    const int w = (g.pad.width - 12) / 3, h = (g.pad.height - 12) / 3;
-    return rect(g.pad.x + n % 3 * (w + 6), g.pad.y + n / 3 * (h + 6), w, h);
-  }
-  const int w = (g.pad.width - 8 * 4) / 9;
-  return rect(g.pad.x + n * (w + 4), g.pad.y, w, g.pad.height);
+  const int n = value ? value - 1 : 9;
+  const int w = (g.pad.width - 4 * 6) / 5, h = (g.pad.height - 6) / 2;
+  return rect(g.pad.x + n % 5 * (w + 6), g.pad.y + n / 5 * (h + 6), w, h);
 }
 bool padKeyAt(const fui::DeviceContext& d, int x, int y, int& value) {
-  for (int n = 1; n <= 9; ++n) {
+  for (int n = 0; n <= 9; ++n) {
     const auto r = padKeyRect(d, n);
-    if (x >= r.x && x < r.right() && y >= r.y && y < r.bottom()) {
+    // The gaps belong to the keys.
+    if (x >= r.x - 3 && x < r.right() + 3 && y >= r.y - 3 && y < r.bottom() + 3) {
       value = n;
       return true;
     }
@@ -269,74 +252,79 @@ void buildSettings(toybox::Screen& s, const SettingsModel& m) {
   }
   const auto help = wide ? rect(levels.right() + 18, room.y, room.right() - levels.right() - 18, room.height)
                          : rect(room.x, levels.bottom() + 16, room.width, room.bottom() - levels.bottom() - 16);
-  dashboard::frame(s, help);
-  dashboard::hit(s, help, ActionToggleMatches);
-  pixelui::text(s.target(), rect(help.x + 12, help.y + 10, help.width - 68, 32), tr(STR_SDK_MATCHES), 0);
-  dashboard::check(s, rect(help.right() - 44, help.y + 11, 30, 30), m.showMatches);
-  copy(s, rect(help.x + 12, help.y + 50, help.width - 24, std::min(60, int(help.height) - 58)),
-       tr(STR_SDK_MATCHES_COPY), 4, help.height < 116 ? 1 : 2);
-  if (help.height >= 194) {
-    const auto art = rect(help.x + 12, help.y + 116, help.width - 24, help.height - 128);
-    littleGrid(s, art, "1.3.5...9");
-    if (m.showMatches) {
-      const int cell = std::min(int(art.width), int(art.height)) / 3;
-      brackets(s, rect(art.x + (art.width - cell * 3) / 2, art.y + (art.height - cell * 3) / 2, cell, cell));
-    }
+  const int boxH = std::min(124, (help.height - 12) / 2);
+  const StrId names[] = {StrId::STR_SDK_MATCHES, StrId::STR_SDK_ORDER};
+  const StrId details[] = {StrId::STR_SDK_MATCHES_COPY, StrId::STR_SDK_ORDER_COPY};
+  for (int n = 0; n < 2; ++n) {
+    const auto r = rect(help.x, help.y + n * (boxH + 12), help.width, boxH);
+    dashboard::frame(s, r);
+    dashboard::hit(s, r, n ? ActionToggleOrder : ActionToggleMatches);
+    pixelui::text(s.target(), rect(r.x + 12, r.y + 10, r.width - 68, 32), I18N.get(names[n]), 0);
+    dashboard::check(s, rect(r.right() - 44, r.y + 11, 30, 30), n ? m.numberFirst : m.showMatches);
+    copy(s, rect(r.x + 12, r.y + 46, r.width - 24, r.height - 54), I18N.get(details[n]), 4, boxH < 110 ? 1 : 2);
   }
   if (m.saveFailed) copy(s, rect(a.x, footer - 36, a.width, 32), tr(STR_SDK_SETTINGS_SAVE_FAILED), 4, 1);
 }
 void buildBoard(toybox::Screen& s, const BoardModel& m) {
-  char clock[20];
-  formatClock(m.game.elapsedMs, clock, sizeof(clock));
-  begin(s, clock);
+  char text[24];
+  formatClock(m.game.elapsedMs, text, sizeof(text));
+  begin(s, text);
   const auto g = layout(s.device());
-  pixelui::text(s.target(), g.level,
-                m.generating ? tr(STR_SDK_GENERATING) : sudokulabels::levelName(m.game.puzzle.level), 0);
-  if (!m.generating) {
-    grid(s, g.grid, m.game, m.selectedCell, m.holdCell, true, m.entryTool, m.showMatches);
-  } else {
+  if (m.generating) {
     dashboard::frame(s, g.grid, pixelui::kBorder);
     copy(s, g.grid, tr(STR_SDK_GENERATING), 4, 2);
+    return;
   }
-  for (int n = 1; n <= 9; ++n) {
-    const auto r = padKeyRect(s.device(), n);
-    if (!m.generating) s.frame().hit(r, ActionDigit, n);
-    const bool selected =
-        s.frame().buttonSelected(ActionDigit, n, m.entryTool == sk::EntryTool::Digit && n == m.game.armed);
+  grid(s, g.grid, m.game, m.selectedCell, m.highlight);
+  if (m.notice) {
+    copy(s, g.status, m.notice, 4, 2);
+  } else {
+    pixelui::text(s.target(), g.status, sudokulabels::levelName(m.game.puzzle.level), 0);
+    std::snprintf(text, sizeof(text), tr(STR_SDK_LEFT), sk::emptyCount(m.game));
+    pixelui::text(s.target(), g.status, text, 0, fui::Color::Black, fui::TextAlign::Right);
+  }
+  if (m.game.solvedFlag != 0) {
+    action(s, g.tools, tr(STR_SDK_SEE_RESULT), ActionSeeResult, gamepanel::Mark::Menu, true);
+    return;
+  }
+  const auto key = [&](fui::Rect r, fui::ActionId id, int value, bool pressed) {
+    const bool selected = s.frame().buttonSelected(id, value, pressed);
     if (selected)
       lightui::surface(s.target(), r, black);
     else
       dashboard::frame(s, r);
-    digit(s, r, n, selected, 1);
+    return selected ? fui::Color::White : fui::Color::Black;
+  };
+  for (int n = 1; n <= 10; ++n) {
+    const int value = n % 10;
+    const auto r = padKeyRect(s.device(), value);
+    s.frame().hit(r, ActionDigit, value);
+    const auto ink = key(r, ActionDigit, value, value == m.heldKey);
+    if (!value) {
+      s.target().bitmap(rect(r.x + (r.width - 36) / 2, r.y + (r.height - 36) / 2, 36, 36), puzzleart::Eraser,
+                        fui::BitmapMode::Contain, fui::Paint::solid(ink));
+      continue;
+    }
+    // How many are still to place, in the corner. A finished number is ticked.
+    char one[2] = {char('0' + value), 0};
+    const int left = sk::kSize - sk::placedCount(m.game, value);
+    numerals::draw(s.target(), rect(r.x, r.y, r.width, r.height), one, ink,
+                   m.notesMode ? sudokudigits::note : sudokudigits::clue, 1400);
+    one[0] = char('0' + left);
+    if (left > 0)
+      numerals::draw(s.target(), rect(r.right() - 22, r.y + 5, 16, 16), one, ink, sudokudigits::note, 1024);
+    else
+      dashboard::icon(s, rect(r.right() - 24, r.y + 5, 18, 18), extra_check_32, ink == fui::Color::White);
   }
-  const int gap = 8, w = (g.tools.width - gap) / 2;
-  const char* labels[] = {tr(STR_SDK_ERASE), tr(STR_SDK_HINT)};
-  const fui::ActionId actions[] = {ActionErase, ActionHint};
-  for (int n = 0; n < 2; ++n) {
+  const char* labels[] = {tr(STR_SDK_NOTES), tr(STR_SDK_UNDO), tr(STR_SDK_HINT)};
+  const fui::ActionId actions[] = {ActionNotes, ActionUndo, ActionHint};
+  const int gap = 6, w = (g.tools.width - 2 * gap) / 3;
+  for (int n = 0; n < 3; ++n) {
     const auto r = rect(g.tools.x + n * (w + gap), g.tools.y, w, g.tools.height);
-    const bool selected =
-        s.frame().buttonSelected(actions[n], 0, m.entryTool == (n ? sk::EntryTool::Check : sk::EntryTool::Erase));
-    if (selected)
-      lightui::surface(s.target(), r, black);
-    else
-      dashboard::frame(s, r);
+    const auto ink = key(r, actions[n], 0, n == 0 && m.notesMode);
     dashboard::hit(s, r, actions[n]);
-    s.target().bitmap(rect(r.x + 10, r.y + (r.height - 28) / 2, 28, 28), n ? puzzleart::Hint : puzzleart::Eraser,
-                      fui::BitmapMode::Contain, selected ? white : black);
-    pixelui::text(s.target(), rect(r.x + 44, r.y, r.width - 50, r.height), labels[n], 0,
-                  selected ? fui::Color::White : fui::Color::Black, fui::TextAlign::Center);
+    pixelui::text(s.target(), r, labels[n], 1, ink, fui::TextAlign::Center);
   }
-  copy(s, g.prompt,
-       m.generating                          ? tr(STR_SDK_GENERATING)
-       : m.entryTool == sk::EntryTool::Erase ? tr(STR_SDK_ERASE_ACTIVE)
-       : m.entryTool == sk::EntryTool::Check ? tr(STR_SDK_CHECK_ACTIVE)
-       : m.notice                            ? m.notice
-       : m.game.solvedFlag                   ? tr(STR_SDK_SOLVED_COPY)
-                                             : tr(STR_SDK_PLACE_COPY),
-       4, 2);
-  const bool finished = !m.generating && m.game.solvedFlag != 0;
-  action(s, g.menu, finished ? tr(STR_SDK_SEE_RESULT) : tr(STR_C4_MENU), finished ? ActionSeeResult : ActionMenu,
-         gamepanel::Mark::Menu, true);
 }
 void buildResult(toybox::Screen& s, const ResultModel& m) {
   auto a = begin(s);
@@ -421,24 +409,16 @@ void buildHowTo(toybox::Screen& s, const HowToModel& m) {
     }
   } else if (page == 1) {
     copy(s, rect(room.x, room.y, room.width, 48), tr(STR_SDK_PLACE_COPY), 4, 2);
-    const int keyW = (room.width - 8 * 4) / 9;
+    const int keyW = (room.width - 8 * 4) / 9, keys = room.bottom() - 150;
+    littleGrid(s, rect(room.x, room.y + 58, room.width, keys - room.y - 96), "1.3.5...9", 4);
+    arrow(s, rect(room.x, keys - 32, room.width, 28));
     for (int n = 0; n < 9; ++n) {
-      auto r = rect(room.x + n * (keyW + 4), room.y + 58, keyW, 44);
+      auto r = rect(room.x + n * (keyW + 4), keys, keyW, 44);
       dashboard::frame(s, r);
       if (n == 4) s.target().fill(r, black);
       digit(s, r, n + 1, n == 4, 1);
     }
-    auto lower = rect(room.x, room.y + 110, room.width, room.height - 110);
-    const int bottom = wide ? 0 : 140;
-    if (!wide) arrow(s, rect(lower.x, lower.y, lower.width, 28));
-    littleGrid(s,
-               wide ? rect(lower.x, lower.y, lower.width / 2, lower.height)
-                    : rect(lower.x, lower.y + 32, lower.width, lower.height - bottom - 32),
-               "1.3.5...9", 4);
-    auto detail = wide ? rect(lower.x + lower.width / 2 + 10, lower.y, lower.width / 2 - 10, lower.height)
-                       : rect(lower.x, lower.bottom() - bottom, lower.width, bottom);
-    title(s, rect(detail.x, detail.y, detail.width, 40), tr(STR_SDK_QUICK), 1);
-    copy(s, rect(detail.x, detail.y + 44, detail.width, detail.height - 44), tr(STR_SDK_QUICK_COPY), 4, 4);
+    copy(s, rect(room.x, keys + 56, room.width, 94), tr(STR_SDK_QUICK_COPY), 4, 4);
   } else if (page == 2) {
     copy(s, rect(room.x, room.y, room.width, 58), tr(STR_SDK_ERASE_COPY), 4, 2);
     auto main = rect(room.x, room.y + 70, room.width, room.height - 150);
@@ -454,23 +434,14 @@ void buildHowTo(toybox::Screen& s, const HowToModel& m) {
     title(s, label, tr(STR_SDK_ERASE), 1);
     copy(s, rect(room.x, room.bottom() - 28, room.width, 28), tr(STR_SDK_GIVENS), 4, 1);
   } else {
-    const int gap = 10, bottom = wide ? 46 : 48, h = (room.height - bottom - gap) / 2;
+    const int gap = 10, h = (room.height - gap) / 2;
     for (int n = 0; n < 2; ++n) {
-      auto r = wide ? rect(room.x + n * (room.width / 2 + 5), room.y, room.width / 2 - 5, room.height - bottom)
+      auto r = wide ? rect(room.x + n * (room.width / 2 + 5), room.y, room.width / 2 - 5, room.height)
                     : rect(room.x, room.y + n * (h + gap), room.width, h);
       dashboard::frame(s, r);
-      title(s, rect(r.x + 8, r.y + 4, r.width - 16, 32), n ? tr(STR_SDK_HINT) : tr(STR_SDK_CONFLICT_NUMBERS), 1);
-      copy(s, rect(r.x + 12, r.y + 40, r.width - 24, 60), n ? tr(STR_SDK_HINT_COPY) : tr(STR_SDK_CONFLICT_COPY), 4, 3);
-      auto art = rect(r.x + 12, r.y + 106, r.width - 24, r.height - 114);
-      littleGrid(s, art, "134565789");
-      if (n) {
-        const int cell = std::min(int(art.width), int(art.height)) / 3;
-        const int x = art.x + (art.width - cell * 3) / 2, y = art.y + (art.height - cell * 3) / 2;
-        s.target().line({int16_t(x + 4), int16_t(y + 8)}, {int16_t(x + 8), int16_t(y + 13)}, 2, black);
-        s.target().line({int16_t(x + 8), int16_t(y + 13)}, {int16_t(x + 16), int16_t(y + 3)}, 2, black);
-        s.target().line({int16_t(x + cell + 4), int16_t(y + 4)}, {int16_t(x + cell + 14), int16_t(y + 14)}, 2, black);
-        s.target().line({int16_t(x + cell + 14), int16_t(y + 4)}, {int16_t(x + cell + 4), int16_t(y + 14)}, 2, black);
-      }
+      title(s, rect(r.x + 8, r.y + 12, r.width - 16, 36), n ? tr(STR_SDK_HINT) : tr(STR_SDK_NOTES), 1);
+      copy(s, rect(r.x + 16, r.y + 56, r.width - 32, r.height - 68), n ? tr(STR_SDK_HINT_COPY) : tr(STR_SDK_NOTE_COPY),
+           4, 6);
     }
   }
 }

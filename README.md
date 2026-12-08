@@ -20,6 +20,7 @@ Firmware riêng cho máy đọc sách **Xteink X4 Pro**: gọn nhẹ, chỉ gi�
 
 **Màn hình chờ Today**
 - Đồng hồ lớn (6h sáng đến nửa đêm), ngày dương và âm, ngày lễ sắp tới, thời tiết Hà Nội, việc cần làm
+- Lịch hẹn Google Calendar và việc Google Tasks, đồng bộ hai chiều với To Do ([cách bật](tools_local/google-sync/README.md))
 - Tự sang ngày lúc nửa đêm, tự lấy thời tiết lúc 6 giờ sáng qua Wi-Fi đã lưu
 - Bật ở **Settings → Display → Sleep Screen → Today**
 
@@ -41,6 +42,18 @@ Nếu bản mới không khởi động được, máy tự quay về bản cũ.
 pio run -e gh_release_x4pro
 scripts_local/publish_lite.sh "Có gì mới"   # cần khoá ký
 ```
+
+### Đánh số phiên bản
+
+`MAJOR.MINOR.PATCH`, mỗi lần phát hành chỉ tăng một bậc, các số sau nó về 0:
+
+| Số | Tăng khi | Ví dụ |
+|---|---|---|
+| PATCH | chỉ sửa lỗi hoặc chỉnh nhỏ, không có gì mới để học | 1.3.0 → 1.3.1 |
+| MINOR | thêm tính năng hoặc đổi cách dùng một phần | 1.3.1 → 1.4.0 |
+| MAJOR | thay đổi phá vỡ: phải cài lại qua thẻ nhớ, mất dữ liệu cũ, hoặc làm lại toàn bộ giao diện | 1.4.0 → 2.0.0 |
+
+Số nằm ở `version` trong mục `[crossplay]` của `platformio.ini`. `publish_lite.sh` từ chối số nhảy cóc.
 
 ## Giấy phép
 

@@ -61,7 +61,6 @@ void SudokuActivity::onExit() {
 
 void SudokuActivity::goTo(const sk::Screen next) {
   screen = next;
-  if (next != sk::Screen::Board) entryTool = sk::EntryTool::Digit;
   interactionsReady = false;
   notice = nullptr;
   requestUpdate();
@@ -73,11 +72,10 @@ void SudokuActivity::beginGame() {
   generatingLevel = menuLevel;
   resultRecorded = false;
   newBest = false;
-  holdCell = sk::kNoCell;
-  holdFired = false;
   selectedCell = sk::kNoCell;
   notesMode = false;
-  entryTool = sk::EntryTool::Digit;
+  eraseHeld = false;
+  lookedUp = 0;
   goTo(sk::Screen::Board);
 }
 
@@ -120,28 +118,108 @@ void SudokuActivity::recordResult() {
 
 void SudokuActivity::loadPreferences() {
   showMatches = true;
+  numberFirst = false;
 #if defined(ARDUINO_ARCH_ESP32) || defined(SIMULATOR)
-  uint8_t bytes[2]{};
+  // Version 1 had no third byte.
+  uint8_t bytes[3]{};
   HalFile file;
-  if (Storage.openFileForRead("SUDOKU", kPreferencesPath, file) && file.read(bytes, sizeof(bytes)) == sizeof(bytes) &&
-      bytes[0] == 1 && bytes[1] <= 1)
-    showMatches = bytes[1] != 0;
+  if (!Storage.openFileForRead("SUDOKU", kPreferencesPath, file)) return;
+  const int read = file.read(bytes, sizeof(bytes));
+  if (read < 2 || (bytes[0] != 1 && bytes[0] != 2)) return;
+  showMatches = bytes[1] != 0;
+  numberFirst = bytes[0] == 2 && read == 3 && bytes[2] != 0;
 #endif
 }
 
-bool SudokuActivity::savePreferences(const bool enabled) {
+bool SudokuActivity::savePreferences(const bool matches, const bool order) {
 #if defined(ARDUINO_ARCH_ESP32) || defined(SIMULATOR)
-  const uint8_t bytes[] = {1, static_cast<uint8_t>(enabled)};
+  const uint8_t bytes[] = {2, static_cast<uint8_t>(matches), static_cast<uint8_t>(order)};
   HalFile file;
   if (!Storage.openFileForWrite("SUDOKU", kPreferencesPath, file) ||
       file.write(bytes, sizeof(bytes)) != sizeof(bytes)) {
-    LOG_ERR("SUDOKU", "Could not save highlighting preference");
+    LOG_ERR("SUDOKU", "Could not save the settings");
     return false;
   }
 #else
-  (void)enabled;
+  (void)matches;
+  (void)order;
 #endif
   return true;
+}
+
+void SudokuActivity::apply(const int cell, const int digit) {
+  if (digit == 0) {
+    if (sk::isGiven(game, cell)) notice = tr(STR_SDK_CLUE_FIXED);
+    sk::eraseCell(game, cell);
+    return;
+  }
+  switch (sk::enterDigit(game, cell, digit, notesMode)) {
+    case sk::Entered::CellFull:
+      notice = tr(STR_SDK_NOTE_FULL);
+      return;
+    case sk::Entered::DigitTaken:
+      notice = tr(STR_SDK_NOTE_TAKEN);
+      return;
+    case sk::Entered::Yes:
+      if (game.solvedFlag == 0 && sk::emptyCount(game) == 0) notice = tr(STR_SDK_FULL_WRONG);
+      return;
+    case sk::Entered::No:
+      return;
+  }
+}
+
+void SudokuActivity::pressCell(const int cell) {
+  notice = nullptr;
+  lookedUp = 0;
+  selectedCell = cell;
+  if (numberFirst && game.solvedFlag == 0) {
+    if (sk::isGiven(game, cell)) {
+      game.armed = game.puzzle.given[cell];
+      eraseHeld = false;
+    } else {
+      apply(cell, eraseHeld ? 0 : game.armed);
+    }
+  }
+  requestUpdate();
+}
+
+void SudokuActivity::pressKey(const int digit) {
+  if (game.solvedFlag != 0) return;
+  notice = nullptr;
+  if (numberFirst) {
+    eraseHeld = digit == 0;
+    if (digit) game.armed = static_cast<uint8_t>(digit);
+    selectedCell = sk::kNoCell;
+  } else if (selectedCell != sk::kNoCell && (digit == 0 || !sk::isGiven(game, selectedCell))) {
+    apply(selectedCell, digit);
+  } else {
+    // Nowhere to put it: show where that number already is.
+    selectedCell = sk::kNoCell;
+    lookedUp = digit;
+    notice = tr(STR_SDK_PICK_CELL);
+  }
+  requestUpdate();
+}
+
+void SudokuActivity::hint() {
+  if (game.solvedFlag != 0) return;
+  // The second press on the same cell gives the answer away.
+  const bool fill = game.hintCell < sk::kCells && game.hintCell == selectedCell &&
+                    sk::valueAt(game, selectedCell) != game.puzzle.solution[selectedCell];
+  const int cell = fill ? selectedCell : sk::hintTarget(game);
+  if (cell == sk::kNoCell) return;
+  if (game.hintsUsed < 255) ++game.hintsUsed;
+  selectedCell = cell;
+  lookedUp = 0;
+  if (fill) {
+    notice = nullptr;
+    sk::enterDigit(game, cell, game.puzzle.solution[cell], false);
+    game.hintCell = sk::kNoCell;
+  } else {
+    notice = game.entry[cell] ? tr(STR_SDK_HINT_WRONG) : tr(STR_SDK_HINT_CELL);
+    game.hintCell = static_cast<uint8_t>(cell);
+  }
+  requestUpdate();
 }
 
 void SudokuActivity::loadState() {
@@ -298,14 +376,12 @@ void SudokuActivity::saveState() {
 #endif
 }
 
-// Navigation and availability change the meaning of the whole grid.
-// The armed number and individual cell contents remain transient selections.
+// Not the Notes or Erase state: a number tapped right after them is meant for
+// them, and must not be dropped while the panel catches up.
 uint32_t SudokuActivity::surfaceMeaning() const {
   const uint32_t withScreen = paintclock::mixMeaning(paintclock::kMeaningSeed, static_cast<uint32_t>(screen));
   const uint32_t withGeneration = paintclock::mixMeaning(withScreen, generating ? 1u : 0u);
-  const uint32_t withMode = paintclock::mixMeaning(withGeneration, notesMode ? 1u : 0u);
-  const uint32_t withTool = paintclock::mixMeaning(withMode, static_cast<uint32_t>(entryTool));
-  return paintclock::mixMeaning(withTool, game.solvedFlag != 0 ? 1u : 0u);
+  return paintclock::mixMeaning(withGeneration, game.solvedFlag != 0 ? 1u : 0u);
 }
 
 void SudokuActivity::loop() {
@@ -409,21 +485,12 @@ void SudokuActivity::loop() {
       // Guarded inside the branch, so a tap that misses grid and pad still
       // reaches route() and its own digest gate for the chrome.
       if (!surfaceRevealed()) return;
-      if (entryTool == sk::EntryTool::Check) return;
-      notice = nullptr;
-      if (!sk::applyEntryTool(game, cell, entryTool)) return;
-      selectedCell = cell;
-      requestUpdate();
+      pressCell(cell);
       return;
     }
-    if (sudokuui::padKeyAt(device, tapX, tapY, digit)) {
+    if (game.solvedFlag == 0 && sudokuui::padKeyAt(device, tapX, tapY, digit)) {
       if (!surfaceRevealed()) return;
-      notice = nullptr;
-      game.armed = static_cast<uint8_t>(digit);
-      entryTool = sk::EntryTool::Digit;
-      game.hintCell = sk::kNoCell;
-      game.hintDigit = 0;
-      requestUpdate();
+      pressKey(digit);
       return;
     }
   }
@@ -431,10 +498,7 @@ void SudokuActivity::loop() {
   const fui::ActionEvent event = sidebuttons::route(interactions, input, mappedInput, *this);
   switch (event.action) {
     case sudokuui::ActionDigit:
-      if (screen != sk::Screen::Board || event.value < 1 || event.value > 9) return;
-      game.armed = event.value;
-      entryTool = sk::EntryTool::Digit;
-      requestUpdate();
+      if (screen == sk::Screen::Board && event.value >= 0 && event.value <= 9) pressKey(event.value);
       return;
     case sudokuui::ActionPlay:
       // Resuming and starting are the same door, because the difference is a
@@ -494,15 +558,24 @@ void SudokuActivity::loop() {
     case sudokuui::ActionToggleMatches: {
       if (screen != sk::Screen::Settings) return;
       const bool next = !pendingShowMatches;
-      settingsSaveFailed = !savePreferences(next);
+      settingsSaveFailed = !savePreferences(next, numberFirst);
       if (!settingsSaveFailed) pendingShowMatches = showMatches = next;
       requestUpdate();
       return;
     }
 
+    case sudokuui::ActionToggleOrder:
+      if (screen != sk::Screen::Settings) return;
+      settingsSaveFailed = !savePreferences(showMatches, !numberFirst);
+      if (!settingsSaveFailed) numberFirst = !numberFirst;
+      selectedCell = sk::kNoCell;
+      eraseHeld = false;
+      requestUpdate();
+      return;
+
     case sudokuui::ActionApplySettings:
       if (screen != sk::Screen::Settings) return;
-      if (pendingShowMatches != showMatches && !savePreferences(pendingShowMatches)) {
+      if (pendingShowMatches != showMatches && !savePreferences(pendingShowMatches, numberFirst)) {
         settingsSaveFailed = true;
         requestUpdate();
         return;
@@ -519,33 +592,23 @@ void SudokuActivity::loop() {
       goTo(sk::Screen::Menu);
       return;
 
-    case sudokuui::ActionErase:
-      if (game.solvedFlag != 0 || entryTool == sk::EntryTool::Erase) return;
-      entryTool = sk::EntryTool::Erase;
-      game.hintCell = sk::kNoCell;
+    case sudokuui::ActionNotes:
+      notesMode = !notesMode;
       notice = nullptr;
       requestUpdate();
       return;
 
     case sudokuui::ActionUndo:
-      if (sk::undoOnce(game)) {
-        notice = nullptr;
-        requestUpdate();
-      }
+      notice = nullptr;
+      if (sk::undoOnce(game))
+        selectedCell = game.undo[game.undoNext].cell;
+      else
+        notice = tr(STR_SDK_NOTHING_UNDO);
+      requestUpdate();
       return;
 
     case sudokuui::ActionHint:
-      if (game.solvedFlag != 0 || entryTool == sk::EntryTool::Check) return;
-      for (int cell = 0; cell < sk::kCells; ++cell) {
-        if (!game.entry[cell]) continue;
-        if (game.hintsUsed < 255) ++game.hintsUsed;
-        break;
-      }
-      entryTool = sk::EntryTool::Check;
-      selectedCell = sk::kNoCell;
-      game.hintCell = sk::kNoCell;
-      notice = nullptr;
-      requestUpdate();
+      hint();
       return;
 
     case sudokuui::ActionSeeResult:
@@ -601,6 +664,7 @@ void SudokuActivity::render(RenderLock&&) {
       sudokuui::SettingsModel model;
       model.level = pendingLevel;
       model.showMatches = pendingShowMatches;
+      model.numberFirst = numberFirst;
       model.saveFailed = settingsSaveFailed;
       sudokuui::buildSettings(surface, model);
       break;
@@ -614,12 +678,16 @@ void SudokuActivity::render(RenderLock&&) {
     case sk::Screen::Board: {
       sudokuui::BoardModel model;
       model.game = game;
-      model.holdCell = holdCell;
       model.generating = generating;
       model.selectedCell = selectedCell;
       model.notesMode = notesMode;
-      model.entryTool = entryTool;
-      model.showMatches = showMatches;
+      if (numberFirst) {
+        model.heldKey = eraseHeld ? 0 : game.armed;
+        model.highlight = eraseHeld ? 0 : game.armed;
+      } else {
+        model.highlight = selectedCell != sk::kNoCell ? sk::valueAt(game, selectedCell) : lookedUp;
+      }
+      if (!showMatches) model.highlight = 0;
       model.notice = notice;
       sudokuui::buildBoard(surface, model);
       break;
@@ -643,7 +711,8 @@ void SudokuActivity::render(RenderLock&&) {
 
   interactionsReady = true;
   if (screen == sk::Screen::Board)
-    interactions.limitButtonActions({sudokuui::ActionDigit, sudokuui::ActionErase, sudokuui::ActionHint});
+    interactions.limitButtonActions({sudokuui::ActionDigit, sudokuui::ActionNotes, sudokuui::ActionUndo, sudokuui::ActionHint,
+                                     sudokuui::ActionSeeResult});
   toybox::reportOverflow(interactions, "Sudoku", &renderer);
 
   const auto labels = mappedInput.mapLabels(tr(STR_QUEST_BACK), "", "", "");

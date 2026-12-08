@@ -644,7 +644,7 @@ static void restartIfPowerPressed() {
 #endif
 
 // Joins the last network and fetches, or says what stopped it.
-static today::Issue fetchToday() {
+static today::Issue fetchToday(bool& changed) {
   using today::Issue;
   if (powerManager.getBatteryPercentage() < 20) return Issue::LowBattery;
   // The button that started this sleep may still be held, or bounce.
@@ -680,7 +680,7 @@ static today::Issue fetchToday() {
   }
   trustedtime::startSync();
   for (int attempt = 0; attempt < 2; ++attempt) {
-    if (today::refresh(interrupted)) return Issue::None;
+    if (today::refresh(interrupted, changed)) return Issue::None;
     if (interrupted()) return Issue::Stopped;
   }
   return Issue::NotLoaded;
@@ -690,10 +690,11 @@ static today::Issue fetchToday() {
 // of the power button gives up and lets the device finish going to sleep.
 static void refreshTodayScreen(bool unattended) {
   if (!today::refreshDue(unattended)) return;
-  const auto issue = fetchToday();
+  bool changed = false;
+  const auto issue = fetchToday(changed);
   using today::Issue;
   today::note(issue, issue == Issue::NotJoined || issue == Issue::NotLoaded);
-  if (issue != Issue::None && !today::weatherMissing()) return;
+  if (!changed && (issue == Issue::None || !today::weatherMissing())) return;
   if (today::draw(renderer)) renderer.displayBuffer(HalDisplay::HALF_REFRESH);
 }
 

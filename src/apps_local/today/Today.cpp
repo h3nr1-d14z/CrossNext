@@ -18,6 +18,7 @@
 
 #include "../../network/HttpDownloader.h"
 #include "../../util/PersonalDays.h"
+#include "../google/GoogleSync.h"
 #include "../notes/NotesCore.h"
 #include "../notes/NotesLibrary.h"
 #include "../reading/ReadingStatsCore.h"
@@ -293,7 +294,7 @@ void skyIcon(toybox::Screen& s, int x, int y, int size, weather::Sky sky) {
 }
 
 // Today's name, or the nearest named day in the coming week.
-bool occasion(int day, char* out, size_t size) {
+bool occasion(int day, char* out, size_t size, bool& isToday) {
   const auto days = personaldays::load();
   for (int ahead = 0; ahead <= 7; ++ahead) {
     const auto date = readingstats::dateFromDay(day + ahead), after = readingstats::dateFromDay(day + ahead + 1);
@@ -301,6 +302,7 @@ bool occasion(int day, char* out, size_t size) {
                                             lunar::fromSolar(date.year, date.month, date.day),
                                             lunar::fromSolar(after.year, after.month, after.day), date.month, date.day);
     if (!name) continue;
+    isToday = !ahead;
     if (!ahead)
       std::snprintf(out, size, "%s", name);
     else if (ahead == 1)
@@ -372,23 +374,63 @@ bool drawForecast(toybox::Screen& s, int top, int width, const Cache& c, int day
   return true;
 }
 
+// What is still on today, or from the evening tomorrow when today is done.
+std::vector<std::string> agenda(int day, int minute) {
+  std::vector<std::string> out;
+  const auto events = googlesync::events();
+  for (const bool tomorrow : {false, true}) {
+    if (tomorrow && (!out.empty() || minute < 18 * 60)) break;
+    // Appointments before whatever lasts all day.
+    for (size_t n = 0; n < 2 * events.size(); ++n) {
+      const auto& e = events[n % events.size()];
+      const bool allDay = e.start == 0 && e.end >= 1440;
+      if (allDay != (n >= events.size())) continue;
+      if (e.day != day + tomorrow || (!tomorrow && e.end <= minute)) continue;
+      char when[32] = "";
+      if (allDay)
+        std::snprintf(when, sizeof(when), "%s", tomorrow ? "Mai: " : "");
+      else
+        std::snprintf(when, sizeof(when), "%s%02d:%02d  ", tomorrow ? "Mai " : "", e.start / 60, e.start % 60);
+      out.push_back(when + e.title);
+    }
+  }
+  return out;
+}
+
 // Below the rule: what is coming up and what is left to do, or the coming days
 // when that leaves room.
-void drawFooter(toybox::Screen& s, int top, int bottom, int width, const char* notice, const Cache& c, int day) {
+void drawFooter(toybox::Screen& s, int top, int bottom, int width, const char* occasionText, bool occasionToday,
+                const Cache& c, int day, int minute, const std::string& problem) {
   constexpr int row = 42, rows = 3;
   const auto tasks = openTasks();
-  const int total = int(tasks.size()), room = rows - (notice ? 1 : 0);
+  const auto events = agenda(day, minute);
+  std::vector<std::string> notices;
+  if (!problem.empty()) notices.push_back(problem);
+  // Tasks keep one row, and a countdown gives way to today's calendar.
+  const int limit = tasks.empty() ? rows : rows - 1;
+  const bool countdown = occasionText && !occasionToday;
+  if (occasionText && int(notices.size() + (countdown ? events.size() : 0)) < limit)
+    notices.push_back(occasionText);
+  const int eventRows = std::min(int(events.size()), limit - int(notices.size()));
+  const int hidden = int(events.size()) - eventRows;
+  notices.insert(notices.end(), events.begin(), events.begin() + eventRows);
+  const int lines = int(notices.size());
+  const int total = int(tasks.size()), room = rows - lines;
   const int shown = total <= room ? total : room - 1;
-  const int used = (notice ? 1 : 0) + std::min(total, room);
+  const int used = lines + std::min(total, room);
   int y = top + (bottom - top - used * row) / 2;
   if (used <= 1) {
     const int height = 98 + used * (row + 4);
     const int start = top + (bottom - top - height) / 2;
     if (drawForecast(s, start, width, c, day)) y = start + 98 + 4;
   }
-  if (notice) {
-    label(s, fui::makeRect(kMargin, y, width, row), notice, Text);
-    y += row;
+  for (int n = 0; n < lines; ++n, y += row) {
+    const int more = n == lines - 1 && hidden > 0 ? 56 : 0;
+    label(s, fui::makeRect(kMargin, y, width - more, row), notices[n].c_str(), Text);
+    if (!more) continue;
+    char count[12];
+    std::snprintf(count, sizeof(count), "+%d", hidden);
+    label(s, fui::makeRect(kMargin + width - more, y, more, row), count, Text, fui::TextAlign::Right);
   }
   for (int n = 0; n < shown; ++n, y += row) {
     s.target().stroke(fui::makeRect(kMargin, y + 10, 22, 22), dashboard::ink, 2, 5);
@@ -396,8 +438,9 @@ void drawFooter(toybox::Screen& s, int top, int bottom, int width, const char* n
   }
   if (shown == total) return;
   char text[40];
-  std::snprintf(text, sizeof(text), "và %d việc nữa", total - shown);
-  label(s, fui::makeRect(kMargin + 34, y, width - 34, row), text, Text);
+  const int indent = shown ? 34 : 0;
+  std::snprintf(text, sizeof(text), shown ? "và %d việc nữa" : "%d việc cần làm", total - shown);
+  label(s, fui::makeRect(kMargin + indent, y, width - indent, row), text, Text);
 }
 }  // namespace
 
@@ -472,10 +515,12 @@ static bool drawPage(GfxRenderer& renderer, bool withClock) {
     target.text(fui::makeRect(left + 8, clockBottom - 150, column - 8, 150), issueText(cache.issue), style);
   }
 
-  const char* notice = occasion(day, name, sizeof(name)) ? name : nullptr;
+  bool occasionToday = false;
+  const char* notice = occasion(day, name, sizeof(name), occasionToday) ? name : nullptr;
   const int rule = clockBottom + 44;
   target.fill(fui::makeRect(kMargin, rule, width, 2), dashboard::ink);
-  drawFooter(screen, rule + 4, height - 8, width, notice, cache, day);
+  drawFooter(screen, rule + 4, height - 8, width, notice, occasionToday, cache, day, local.tm_hour * 60 + local.tm_min,
+             googlesync::problem(now));
 
   if (clock) {
     // Without the saved page the digits could never change: show the day instead.
@@ -538,7 +583,12 @@ bool drawNextMinute(GfxRenderer& renderer) {
 bool refreshDue(bool unattended) {
   tm local{};
   time_t now = 0;
-  return enabled() && localNow(local, now) && (!unattended || local.tm_hour % 6 == 0) && due(loadCache(), now);
+  if (!enabled() || !localNow(local, now)) return false;
+  const Cache cache = loadCache();
+  if ((!unattended || local.tm_hour % 6 == 0) && due(cache, now)) return true;
+  // Not again right after failing to join the network.
+  return (!unattended || local.tm_hour % 3 == 0) && olderThan(cache.attempted, now, kRetrySeconds) &&
+         googlesync::due(now, unattended);
 }
 
 void note(Issue issue, bool attempted) {
@@ -555,7 +605,7 @@ bool weatherMissing() {
   return localNow(local, now) && !forecastFor(loadCache(), dayOf(local));
 }
 
-bool refresh(const std::function<bool()>& shouldAbort) {
+static bool refreshWeather(const std::function<bool()>& shouldAbort) {
   Body body;
   if (!HttpDownloader::fetchMetadata(kUrl, body, {}, shouldAbort)) return false;
   Cache cache = loadCache();
@@ -567,6 +617,16 @@ bool refresh(const std::function<bool()>& shouldAbort) {
   cache.issue = Issue::None;
   saveCache(cache);
   return true;
+}
+
+bool refresh(const std::function<bool()>& shouldAbort, bool& changed) {
+  const int64_t now = std::time(nullptr);
+  const bool wanted = olderThan(loadCache().fetched, now, kStaleSeconds);
+  const bool ok = !wanted || refreshWeather(shouldAbort);
+  changed |= wanted && ok;
+  // Marks its own try, so a second attempt at the weather does not repeat it.
+  if (!shouldAbort() && googlesync::due(now, false)) changed |= googlesync::run(now, shouldAbort);
+  return ok;
 }
 
 uint32_t secondsToWake() {

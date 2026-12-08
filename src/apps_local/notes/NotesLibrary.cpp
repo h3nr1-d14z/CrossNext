@@ -188,7 +188,7 @@ bool Library::load(const std::string& name, std::string& doc) const {
   doc.assign(want, '\0');
   if (want == 0) return true;
   const int read = file.read(&doc[0], want);
-  if (read < 0) {
+  if (read != static_cast<int>(want)) {
     doc.clear();
     return false;
   }

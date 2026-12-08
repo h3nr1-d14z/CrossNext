@@ -5,7 +5,7 @@
 class GfxRenderer;
 
 // The "Today" sleep screen: a large clock, the date and lunar date, Hanoi
-// weather and what is left to do. The clock runs from six to midnight: the
+// weather, the calendar and what is left to do. The clock runs from six to midnight: the
 // device wakes every minute to change the digits, and every hour to repaint the
 // whole page. At night and on a low battery the day of the month takes its place.
 namespace today {
@@ -24,8 +24,8 @@ Tick tick();
 bool drawShownMinute(GfxRenderer& renderer);
 bool drawNextMinute(GfxRenderer& renderer);
 
-// The weather is old enough to fetch, and the last try was not just now. With
-// nobody there, only every six hours.
+// The weather or the Google data is old enough to fetch, and the last try was
+// not just now. With nobody there, only every six and three hours.
 bool refreshDue(bool unattended);
 // Why there is no weather yet. Shown in its place.
 enum class Issue : uint8_t { None, NoNetwork, NotJoined, NotLoaded, LowBattery, Stopped };
@@ -33,8 +33,9 @@ enum class Issue : uint8_t { None, NoNetwork, NotJoined, NotLoaded, LowBattery, 
 // on every sleep.
 void note(Issue issue, bool attempted);
 bool weatherMissing();
-// Needs a connection. True when there is something new to draw.
-bool refresh(const std::function<bool()>& shouldAbort);
+// Needs a connection. False when the weather did not load; `changed` is set when
+// there is something new to draw.
+bool refresh(const std::function<bool()>& shouldAbort, bool& changed);
 
 // Seconds until the next self-wake, 0 for none.
 uint32_t secondsToWake();

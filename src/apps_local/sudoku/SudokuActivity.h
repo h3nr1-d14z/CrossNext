@@ -48,7 +48,12 @@ class SudokuActivity final : public Activity {
   void loadState();
   void saveState();
   void loadPreferences();
-  bool savePreferences(bool showMatches);
+  bool savePreferences(bool showMatches, bool numberFirst);
+  void pressCell(int cell);
+  // 0 for Erase.
+  void pressKey(int digit);
+  void apply(int cell, int digit);
+  void hint();
   void tickClock();
 
   // What a tap on the play surface means. See Activity::surfaceMeaning().
@@ -70,10 +75,14 @@ class SudokuActivity final : public Activity {
   sudoku::Level pendingLevel = sudoku::Level::Easy;
   bool showMatches = true;
   bool pendingShowMatches = true;
+  // Numbers are chosen before cells, and stay chosen.
+  bool numberFirst = false;
+  bool eraseHeld = false;
+  // With no cell selected, the number a key was pressed for.
+  int lookedUp = 0;
   bool settingsSaveFailed = false;
   int selectedCell = sudoku::kNoCell;
   bool notesMode = false;
-  sudoku::EntryTool entryTool = sudoku::EntryTool::Digit;
 
   // Carving a puzzle takes tens of milliseconds and up to a few hundred at the
   // scarcer levels, so it happens one loop pass AFTER the frame that says so.
@@ -82,14 +91,8 @@ class SudokuActivity final : public Activity {
   sudoku::Level generatingLevel = sudoku::Level::Easy;
   uint32_t rng = 0;
 
-  // The current hold, its timer and release suppression. Notes mode shares the
-  // same holdCell game operation.
-  int holdCell = sudoku::kNoCell;
-  unsigned long holdSinceMs = 0;
-  bool holdFired = false;
-
   unsigned long lastTickMs = 0;
-  // What the status capsule says instead of the count. Cleared by the next
+  // What the status line says instead of the count. Cleared by the next
   // thing the player does, so it reads as an answer to a question rather than
   // as a state the board is stuck in.
   const char* notice = nullptr;

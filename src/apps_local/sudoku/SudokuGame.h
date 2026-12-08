@@ -6,9 +6,8 @@
 //
 // Two decisions here are worth reading before changing anything.
 //
-// Cell operations live here: tapCell handles clues and entered digits,
-// holdCell toggles notes, and eraseCell clears an editable cell and its notes.
-// Direct touch and the tool buttons share these game operations.
+// Cell operations live here: enterDigit is a number key pressed for a cell, on
+// top of tapCell (numbers) and holdCell (notes); eraseCell clears a cell.
 //
 // **A note is never edited by anything but the player.** Placing a 5 does not
 // strike 5 from the notes of its peers, because that would make undo a
@@ -29,9 +28,6 @@ constexpr int kUndoDepth = 24;
 // "No cell", used by the hint and by the finger. kCells rather than -1 so it
 // survives being a uint8_t in the save.
 constexpr uint8_t kNoCell = kCells;
-
-enum class EntryTool : uint8_t { Digit, Erase, Check };
-enum class CellCheck : uint8_t { None, Correct, Wrong };
 
 struct Change {
   uint8_t cell;
@@ -125,7 +121,7 @@ inline int placedCount(const Game& game, const int digit) {
 }
 
 // The first cell whose digit disagrees with the answer, or kNoCell. Only the
-// HINT door reads this: the board never marks it, because a game that tells you
+// Hint button reads this: the board only marks clashes, because a game that tells you
 // which digit is wrong the moment you write it is a game that solves itself.
 inline int firstWrong(const Game& game) {
   for (int cell = 0; cell < kCells; ++cell) {
@@ -202,25 +198,6 @@ inline bool eraseCell(Game& game, const int cell) {
   return true;
 }
 
-inline bool applyEntryTool(Game& game, const int cell, const EntryTool tool) {
-  if (cell < 0 || cell >= kCells || game.solvedFlag != 0) return false;
-  switch (tool) {
-    case EntryTool::Digit:
-      tapCell(game, cell);
-      return true;
-    case EntryTool::Erase:
-      return eraseCell(game, cell);
-    case EntryTool::Check:
-      return false;
-  }
-  return false;
-}
-
-inline CellCheck checkEntry(const Game& game, const int cell) {
-  if (cell < 0 || cell >= kCells || isGiven(game, cell) || !game.entry[cell]) return CellCheck::None;
-  return game.entry[cell] == game.puzzle.solution[cell] ? CellCheck::Correct : CellCheck::Wrong;
-}
-
 // What the front door is offering, DERIVED from the save rather than latched
 // beside it.
 //
@@ -267,6 +244,37 @@ inline void holdCell(Game& game, const int cell) {
   game.entry[cell] = 0;
   game.note[cell] = static_cast<Mask>(game.note[cell] ^ bitFor(game.armed));
   game.solvedFlag = 0;
+}
+
+enum class Entered : uint8_t { No, Yes, CellFull, DigitTaken };
+
+// A number key pressed for a cell. The same number again takes it out.
+inline Entered enterDigit(Game& game, const int cell, const int digit, const bool asNote) {
+  if (cell < 0 || cell >= kCells || digit < 1 || digit > kSize || isGiven(game, cell) || game.solvedFlag != 0)
+    return Entered::No;
+  // A note in a filled cell would wipe the number, and one a peer rules out
+  // would not be drawn.
+  if (asNote && game.entry[cell] != 0) return Entered::CellFull;
+  if (asNote && (takenAround(game, cell) & bitFor(digit))) return Entered::DigitTaken;
+  game.armed = static_cast<uint8_t>(digit);
+  if (asNote)
+    holdCell(game, cell);
+  else
+    tapCell(game, cell);
+  return Entered::Yes;
+}
+
+// Where to look next: a wrong entry, else the next cell logic can fill.
+inline int hintTarget(const Game& game) {
+  const int wrong = firstWrong(game);
+  if (wrong != kNoCell) return wrong;
+  uint8_t known[kCells];
+  for (int cell = 0; cell < kCells; ++cell) known[cell] = valueAt(game, cell);
+  const Hint hint = nextHint(known, ceilingFor(Level::Expert));
+  if (hint.found) return hint.cell;
+  for (int cell = 0; cell < kCells; ++cell)
+    if (known[cell] == 0) return cell;
+  return kNoCell;
 }
 
 inline void startGame(Game& game, const Puzzle& puzzle) {

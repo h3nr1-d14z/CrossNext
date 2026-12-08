@@ -31,10 +31,11 @@ enum : fui::ActionId {
   ActionApplySettings = 11,
   ActionMenu = 12,
   ActionNotes = 13,
-  ActionErase = 14,
   ActionNew = 15,
   ActionToggleMatches = 16,
+  // A number key, value 0 for Erase.
   ActionDigit = 17,
+  ActionToggleOrder = 18,
 };
 
 enum class MenuRow : int { Settings = 0, HowTo, Count };
@@ -52,6 +53,7 @@ struct MenuModel {
 struct SettingsModel {
   sudoku::Level level = sudoku::Level::Easy;
   bool showMatches = true;
+  bool numberFirst = false;
   bool saveFailed = false;
 };
 
@@ -61,19 +63,16 @@ struct HowToModel {
 
 struct BoardModel {
   sudoku::Game game{};
-  // The cell a finger is resting on, or kNoCell. Drawn as a bracket so a hold
-  // is visibly being registered before it fires: on a panel this slow, an
-  // unmarked hold is indistinguishable from a tap that missed.
-  int holdCell = sudoku::kNoCell;
   // True while a puzzle is being carved. The grid is empty then, and the
   // capsule says so rather than the app looking frozen.
   bool generating = false;
   int selectedCell = sudoku::kNoCell;
   bool notesMode = false;
-  sudoku::EntryTool entryTool = sudoku::EntryTool::Digit;
-  bool showMatches = true;
-  // What the capsule says instead of the count: the rule a hint cited, or that
-  // one of the player's own digits disagrees with the answer.
+  // The number outlined all over the grid, 0 for none.
+  int highlight = 0;
+  // The key that stays pressed when numbers are chosen before cells, else -1.
+  int heldKey = -1;
+  // Takes the status line's place until the next tap.
   const char* notice = nullptr;
 };
 
@@ -97,6 +96,7 @@ struct ResultModel {
 // Neither regular grid consumes entries from the discrete-control table.
 fui::Rect cellRect(const fui::DeviceContext& device, int cell);
 bool cellAt(const fui::DeviceContext& device, int x, int y, int& cell);
+// Digit 0 is Erase.
 fui::Rect padKeyRect(const fui::DeviceContext& device, int digit);
 bool padKeyAt(const fui::DeviceContext& device, int x, int y, int& digit);
 
