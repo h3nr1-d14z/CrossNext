@@ -39,7 +39,12 @@ open(sys.argv[1], "wb").write(bytes(int(x, 16) for x in re.findall(r"0x([0-9a-f]
 PY
 openssl pkey -pubin -inform DER -in "$out/pub.der" -out "$out/pub.pem"
 openssl dgst -sha256 -verify "$out/pub.pem" -signature "$asset.sig" "$out/signed"
+# What the reader asks for first: the part of GitHub's release JSON it uses.
+name=$(basename "$asset")
+printf '{"tag_name":"v%s","assets":[{"name":"%s","size":%s,"browser_download_url":"https://github.com/%s/releases/download/v%s/%s"}]}\n' \
+  "$version" "$name" "$size" "$REPO" "$version" "$name" > "$out/latest.json"
+cat "$out/latest.json"
 echo "$version: $size bytes"
 [[ "${2:-}" == "--dry-run" ]] && exit 0
 
-gh release create "v$version" "$asset" "$asset.sig" --repo "$REPO" --title "$version" --notes "$NOTES" --latest
+gh release create "v$version" "$asset" "$asset.sig" "$out/latest.json" --repo "$REPO" --title "$version" --notes "$NOTES" --latest
