@@ -1,4 +1,7 @@
 #pragma once
+#include <string>
+#include <vector>
+
 #include "../../util/LunarDate.h"
 #include "../ui/ToyboxScreen.h"
 
@@ -19,7 +22,13 @@ enum : freeink::ui::ActionId {
   CancelReset,
   SetClock,
   SelectDay,
-  HourFormat
+  HourFormat,
+  Sync,
+  MoreAgenda
+};
+struct AgendaItem {
+  std::string text;
+  bool task = false;
 };
 struct Model {
   Kind kind = Kind::Calendar;
@@ -31,6 +40,11 @@ struct Model {
   bool sunday = false, analog = false, validTime = false, confirm = false, failed = false;
   const lunar::Personal* personal = nullptr;  // from the card, see ToolsActivity::loadPersonalDays
   int personalCount = 0;
+  bool google = false;
+  uint32_t busy = 0;               // days of the shown month with something on, bit 0 for the 1st
+  std::vector<AgendaItem> agenda;  // of the selected day
+  int agendaPage = 0;
+  std::string message;  // how the last sync went
 };
 struct Work {
   freeink::ui::ButtonProps button;

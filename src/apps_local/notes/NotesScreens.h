@@ -31,6 +31,7 @@ enum : fui::ActionId {
   ActionSwitchKind = 352,
   ActionShowAsleep = 353,
   ActionDismiss = 349,
+  ActionSync = 390,
 };
 
 // --- The deck ------------------------------------------------------------
@@ -75,10 +76,13 @@ int deckCapacity(const fui::DeviceContext& device, bool todo);
 struct Task {
   const char* text = "";
   bool checked = false;
+  const char* due = "";  // a small line under a to-do
 };
 
 struct NoteModel {
   bool todo = false, freeTasks = false;
+  bool canSync = false;
+  const char* syncText = "";  // how the last sync went
   const char* title = "";
   // A page is the same rows without tick boxes: text you keep, not things to
   // do. The kind belongs to the note, so one flag decides the whole screen and

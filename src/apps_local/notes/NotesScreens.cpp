@@ -335,21 +335,24 @@ fui::Rect todoBody(const fui::DeviceContext& device) {
   return pixelui::geometry(device, 12).body.inset(fui::Insets{8, 4, 0, 4});
 }
 void todoChrome(toybox::Screen& screen, const char* title, bool settings = false,
-                fui::ActionId route = ActionTodoLists) {
+                fui::ActionId route = ActionTodoLists, bool sync = false) {
   pixelui::begin(screen);
   pixelui::Header header;
   header.title = title;
   header.back = screen.device().hasTouch;
-  header.titleReserve = settings ? 112 : 56;
+  header.titleReserve = settings || sync ? 112 : 56;
   pixelui::header(screen.target(), screen.device(), header);
   const auto g = pixelui::geometry(screen.device());
   backui::publish(header.back, g.back);
-  for (int n = 0; n < (settings ? 2 : 1); ++n) {
+  for (int n = 0; n < (settings || sync ? 2 : 1); ++n) {
     const auto rect = fui::makeRect(screen.device().safeRect().right() - 60 - n * 56, g.header.bottom() - 60, 48, 48);
     if (!chrome::lightHeader) screen.target().stroke(rect, dashboard::paper, pixelui::kBorder);
     dashboard::icon(screen, rect.inset(fui::Insets{7, 7, 7, 7}),
-                    settings && n == 0 ? icon_go_settings_32 : extra_list_32, true);
-    dashboard::hit(screen, rect, settings && n == 0 ? ActionMenu : route);
+                    settings && n == 0 ? icon_go_settings_32
+                    : sync && n == 1   ? extra_rotate_cw_32
+                                       : extra_list_32,
+                    true);
+    dashboard::hit(screen, rect, settings && n == 0 ? ActionMenu : sync && n == 1 ? ActionSync : route);
   }
 }
 void todoPager(toybox::Screen& screen, fui::Rect band, int page, int total) {
@@ -434,6 +437,7 @@ namespace {
 // still share a cut. They no longer share a height.
 
 constexpr int16_t kItemPad = 16;  // above and below an item's text block
+constexpr int16_t kDueLine = 24;
 constexpr int16_t kParaGap = 12;  // between two paragraphs of a note
 constexpr int16_t kGrowCap = 36;  // the most a row grows when the whole list fits one page
 
@@ -442,6 +446,7 @@ constexpr int16_t kGrowCap = 36;  // the most a row grows when the whole list fi
 struct Block {
   int item = 0;
   std::vector<std::string> lines;  // exactly what is drawn, already broken
+  int16_t due = 0;                 // height of the due line below them
   int16_t height = 0;              // before any growth
   bool section = false;
   bool paragraphStart = false;  // a note: the first line of a paragraph
@@ -475,7 +480,7 @@ NoteFlow flowNote(const fui::DrawTarget& target, const NoteModel& model, const f
       model.page ? band.width : static_cast<int16_t>(band.width - kBoxSide - toybox::kGutter - (model.todo ? 24 : 0));
 
   // Long tasks continue on another page, with every segment bound to the same item.
-  const int usable = band.height - (dense ? 16 : pageLabelReserve(target) + 2 * kItemPad + (model.todo ? 56 : 0));
+  const int usable = band.height - (dense ? 16 + kDueLine : pageLabelReserve(target) + 2 * kItemPad + (model.todo ? 56 : 0));
   const int itemCap = usable / flow.lineHeight < 1 ? 1 : usable / flow.lineHeight;
 
   flow.blocks.reserve(static_cast<size_t>(model.count * 2 + (model.todo ? 2 : 0)));
@@ -515,7 +520,9 @@ NoteFlow flowNote(const fui::DrawTarget& target, const NoteModel& model, const f
         const size_t end = std::min(broken.lines.size(), start + itemCap);
         row.lines.reserve(end - start);
         for (size_t line = start; line < end; ++line) row.lines.push_back(std::move(broken.lines[line]));
-        const int textHeight = static_cast<int>(row.lines.size()) * flow.lineHeight + (dense ? 16 : 2 * kItemPad);
+        if (dense && end == broken.lines.size() && model.tasks[i].due[0]) row.due = kDueLine;
+        const int textHeight =
+            static_cast<int>(row.lines.size()) * flow.lineHeight + row.due + (dense ? 16 : 2 * kItemPad);
         row.height = static_cast<int16_t>(std::max(dense        ? 63
                                                    : model.todo ? 80
                                                                 : kMinRow,
@@ -646,7 +653,7 @@ void noteRows(toybox::Screen& screen, const NoteModel& model, const fui::Rect& b
     const fui::Rect row = fui::makeRect(
         band.x, y, band.width, static_cast<int16_t>(block.height + grow - (model.todo && model.asleep ? 12 : 0)));
     const int16_t textHeight = static_cast<int16_t>(static_cast<int>(block.lines.size()) * flow.lineHeight);
-    const int16_t textTop = static_cast<int16_t>(row.y + (row.height - textHeight) / 2);
+    const int16_t textTop = static_cast<int16_t>(row.y + (row.height - textHeight - block.due) / 2);
     // The box sits on the FIRST line, the way every checklist sets a wrapped
     // item: centred on the row it reads as belonging to the middle of the
     // sentence, and for a one-line row the two are the same place anyway.
@@ -670,6 +677,9 @@ void noteRows(toybox::Screen& screen, const NoteModel& model, const fui::Rect& b
       tickBox(screen, fui::makeRect(row.x + 6, boxTop, kBoxSide, kBoxSide), task.checked);
     const int16_t textX = static_cast<int16_t>(row.x + kBoxSide + toybox::kGutter + (model.todo ? 16 : 0));
     drawLines(screen, fui::makeRect(textX, textTop, flow.textWidth, textHeight), block.lines, flow.body, task.checked);
+    if (block.due)
+      dashboard::text(screen, fui::makeRect(textX, textTop + textHeight, flow.textWidth, block.due), task.due, 3,
+                      fui::TextAlign::Left);
     if (!model.asleep) rowHit(screen, row, ActionToggleTask, block.item);
     y = static_cast<int16_t>(y + row.height + (model.todo && model.asleep ? 12 : 0));
   }
@@ -759,7 +769,8 @@ int notePageOfItem(const fui::DrawTarget& target, const fui::DeviceContext& devi
 
 void buildNote(toybox::Screen& screen, const NoteModel& model) {
   if (model.todo && !model.asleep) {
-    todoChrome(screen, model.freeTasks ? tr(STR_TODO_FREE_TASKS) : model.title, !model.freeTasks);
+    todoChrome(screen, model.freeTasks ? tr(STR_TODO_FREE_TASKS) : model.title, !model.freeTasks,
+               ActionTodoLists, model.canSync);
     const auto body = todoBody(screen.device());
     if (!model.freeTasks) {
       char breadcrumb[160];
@@ -777,6 +788,7 @@ void buildNote(toybox::Screen& screen, const NoteModel& model) {
     for (size_t n = 1; n < plan.starts.size(); ++n)
       if (plan.starts[n] <= model.firstVisible) page = n;
     todoPager(screen, fui::makeRect(body.x, body.bottom() - 132, body.width, 44), page + 1, plan.starts.size());
+    dashboard::text(screen, fui::makeRect(body.x, body.bottom() - 88, body.width, 24), model.syncText, 3);
     const int width = model.anyDone ? (body.width - 12) / 2 : body.width;
     const auto add = fui::makeRect(body.x, body.bottom() - 64, width, 64);
     if (model.anyDone) {

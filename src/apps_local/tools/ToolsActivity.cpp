@@ -49,7 +49,10 @@ void ToolsActivity::onEnter() {
   }
   updateTime(true);
   model.selected = model.today;
-  if (kind == toolsui::Kind::Calendar) loadPersonalDays();
+  if (kind == toolsui::Kind::Calendar) {
+    loadPersonalDays();
+    loadGoogle();
+  }
   requestUpdate();
 }
 void ToolsActivity::loadPersonalDays() {
@@ -65,6 +68,33 @@ void ToolsActivity::loadPersonalDays() {
   personal = personaldays::load();
   model.personal = personal.data();
   model.personalCount = int(personal.size());
+}
+void ToolsActivity::loadGoogle() {
+  model.google = googlesync::configured();
+  events = googlesync::events(0, INT32_MAX);
+  dueTasks = googlesync::tasks();
+  fillAgenda();
+}
+// For the month and the day now chosen.
+void ToolsActivity::fillAgenda() {
+  const int first = readingstats::dayIndex({model.year, model.month, 1});
+  const int days = readingstats::daysInMonth(model.year, model.month);
+  model.busy = 0;
+  model.agenda.clear();
+  const auto mark = [&](int day) {
+    if (day >= first && day < first + days) model.busy |= 1u << (day - first);
+    return day == model.selected;
+  };
+  for (const auto& e : events) {
+    if (!mark(e.day)) continue;
+    char when[32] = "";
+    if (e.start != 0 || e.end < 1440)
+      std::snprintf(when, sizeof(when), e.end >= 1440 ? "%02d:%02d  " : "%02d:%02d-%02d:%02d  ", e.start / 60,
+                    e.start % 60, e.end / 60, e.end % 60);
+    model.agenda.push_back({when + e.title, false});
+  }
+  for (const auto& t : dueTasks)
+    if (t.due && mark(t.due)) model.agenda.push_back({t.text, true});
 }
 void ToolsActivity::onExit() {
   persist();
@@ -93,7 +123,18 @@ void ToolsActivity::updateTime(bool resetMonth) {
 }
 void ToolsActivity::action(fui::ActionId a, int value) {
   using namespace toolsui;
+  if (a && a != MoreAgenda) {
+    model.message.clear();
+    model.agendaPage = 0;
+  }
   switch (a) {
+    case Sync:
+      syncPending = true;
+      model.message = "Syncing with Google...";
+      break;
+    case MoreAgenda:
+      ++model.agendaPage;
+      break;
     case Previous:
     case Next: {
       int n = model.year * 12 + model.month - 1 + (a == Next ? 1 : -1);
@@ -166,6 +207,7 @@ void ToolsActivity::action(fui::ActionId a, int value) {
     default:
       return;
   }
+  if (kind == Kind::Calendar) fillAgenda();
   touched = millis();
   model.count = state.count;
   if (a != Add && a != Subtract && a != Undo) ready = false;
@@ -237,6 +279,15 @@ void ToolsActivity::loop() {
     return;
   }
   RenderLock lock(*this);
+  // Once "Syncing" is on the panel.
+  if (syncPending && ready) {
+    syncPending = false;
+    googlesync::syncNow(model.message);
+    loadGoogle();
+    ready = false;
+    requestUpdate();
+    return;
+  }
   if (mappedInput.wasReleased(MappedInputManager::Button::Back)) {
     if (model.confirm) {
       action(toolsui::CancelReset);

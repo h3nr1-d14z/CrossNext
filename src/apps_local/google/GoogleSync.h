@@ -7,6 +7,8 @@
 #include <string>
 #include <vector>
 
+#include "GoogleTasks.h"
+
 namespace googlesync {
 struct Event {
   int day = 0;             // readingstats day index
@@ -19,7 +21,15 @@ bool configured();
 bool due(int64_t now, bool unattended);
 // Needs a connection. True when there is something new to draw.
 bool run(int64_t now, const std::function<bool()>& shouldAbort);
-std::vector<Event> events();
+std::vector<Event> events(int fromDay, int toDay);
+// Open tasks with their due days, as of the last sync.
+std::vector<googletasks::Task> tasks();
+// "Fri 11/12", or for the sleep screen "11/12".
+std::string dueLabel(int due, int today, bool sleepScreen);
+// For a Sync button: joins the last network if need be, syncs, and leaves the
+// radio as it was. Blocks, for up to a minute; the power button stops it.
+// `message` says how it went.
+bool syncNow(std::string& message);
 // Set up, but not synced in the last day.
 bool waiting(int64_t now);
 // What to say when there is nothing from Google to show, or empty. `offline` is

@@ -1,6 +1,6 @@
 // CrossNext: Google Calendar + Google Tasks cho màn hình chờ.
 // Cài đặt: xem README.md cùng thư mục. Cần bật dịch vụ "Google Tasks API".
-const ZONE = 'Asia/Ho_Chi_Minh', OFFSET = '+07:00', DAYS = 3, MAX_EVENTS = 24, MAX_TASKS = 60;
+const ZONE = 'Asia/Ho_Chi_Minh', OFFSET = '+07:00', BACK = 31, DAYS = 124, MAX_EVENTS = 250, MAX_TASKS = 60, NO_DUE = '9999', DAY = 86400000;
 
 // Bấm Run hàm này một lần để cấp quyền và xem thử kết quả.
 function test() {
@@ -25,37 +25,47 @@ function doPost(e) {
 
 function sync(request) {
   applyChanges(request.done || [], request.added || []);
-  return {v: 1, events: events(), tasks: openTasks().slice(0, MAX_TASKS).map(t => [t.id, t.title])};
+  return {v: 1, rev: 2, events: events(), tasks: openTasks().slice(0, MAX_TASKS).map(t => [t.id, t.title, t.due === NO_DUE ? '' : t.due.slice(0, 10)])};
 }
 
 function clip(text, max) {
   return Array.from(String(text || '').replace(/\s+/g, ' ').trim()).slice(0, max).join('');
 }
 
+function midnight(day) {
+  return new Date(day + 'T00:00:00' + OFFSET).getTime();
+}
+
+// Từ một tháng trước đến ba tháng tới. Mỗi dòng: ngày, phút bắt đầu, phút kết thúc, tên; cả ngày là 0 đến 1440.
 function events() {
-  const today = Utilities.formatDate(new Date(), ZONE, 'yyyy-MM-dd');
-  const out = [];
+  const today = midnight(Utilities.formatDate(new Date(), ZONE, 'yyyy-MM-dd'));
+  const from = today - BACK * DAY, scriptZone = Session.getScriptTimeZone();
+  const out = [], seen = {};
   const calendars = CalendarApp.getAllCalendars().filter(c => c.isSelected() && !c.isHidden() && !/#holiday@/.test(c.getId()));
-  for (let n = 0; n < DAYS; n++) {
-    const from = new Date(new Date(today + 'T00:00:00' + OFFSET).getTime() + n * 86400000);
-    const to = new Date(from.getTime() + 86400000);
-    const day = Utilities.formatDate(from, ZONE, 'yyyy-MM-dd');
-    const list = [], seen = {};
-    for (const c of calendars) for (const ev of c.getEvents(from, to)) {
-      if (ev.getMyStatus() === CalendarApp.GuestStatus.NO) continue;
-      const title = clip(ev.getTitle(), 80) || '(không tên)', all = ev.isAllDayEvent();
-      const start = all || ev.getStartTime() < from ? 0 : Math.round((ev.getStartTime() - from) / 60000);
-      const end = all || ev.getEndTime() > to ? 1440 : Math.round((ev.getEndTime() - from) / 60000);
-      // Cả ngày: 0 đến 1440. Một lịch hẹn có thể nằm ở nhiều lịch.
-      const key = [start, end, title].join('|');
-      if (seen[key]) continue;
+  for (const c of calendars) for (const ev of c.getEvents(new Date(from), new Date(from + DAYS * DAY))) {
+    if (ev.getMyStatus() === CalendarApp.GuestStatus.NO) continue;
+    const title = clip(ev.getTitle(), 60) || '(không tên)', all = ev.isAllDayEvent();
+    const date = d => midnight(Utilities.formatDate(d, scriptZone, 'yyyy-MM-dd'));
+    const start = all ? date(ev.getAllDayStartDate()) : ev.getStartTime().getTime();
+    const end = all ? date(ev.getAllDayEndDate()) : ev.getEndTime().getTime();
+    // Sự kiện nhiều ngày có một dòng cho mỗi ngày.
+    for (let n = Math.max(0, Math.floor((start - from) / DAY)); n < DAYS; n++) {
+      const day = from + n * DAY;
+      if (day >= end && day > start) break;
+      const row = [Utilities.formatDate(new Date(day), ZONE, 'yyyy-MM-dd'), Math.max(0, Math.round((start - day) / 60000)),
+                   Math.min(1440, Math.round((end - day) / 60000)), title];
+      // Một lịch hẹn có thể nằm ở nhiều lịch.
+      const key = row.join('|');
+      if (!seen[key]) out.push(row);
       seen[key] = true;
-      list.push([day, start, end, title]);
+      if (end <= day + DAY) break;
     }
-    list.sort((a, b) => a[1] - b[1] || a[2] - b[2]);
-    out.push(...list);
   }
-  return out.slice(0, MAX_EVENTS);
+  out.sort((a, b) => a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : a[1] - b[1] || a[2] - b[2]);
+  // Quá nhiều thì bỏ ngày đã qua trước, rồi đến ngày xa nhất.
+  const now = Utilities.formatDate(new Date(), ZONE, 'yyyy-MM-dd');
+  const coming = out.filter(e => e[0] >= now).slice(0, MAX_EVENTS), past = out.filter(e => e[0] < now);
+  return past.slice(Math.max(0, past.length - (MAX_EVENTS - coming.length))).concat(coming);
 }
 
 // Việc chưa xong ở mọi danh sách: có hạn trước, theo ngày, rồi đến việc không hạn.
@@ -67,7 +77,7 @@ function openTasks() {
       const r = Tasks.Tasks.list(list.id, {showCompleted: false, maxResults: 100, pageToken: page});
       for (const t of (r.items || [])) {
         const title = clip(t.title, 120);
-        if (title && t.status !== 'completed') out.push({id: list.id + '/' + t.id, title: title, due: t.due || '9999', pos: t.position});
+        if (title && t.status !== 'completed') out.push({id: list.id + '/' + t.id, title: title, due: t.due || NO_DUE, pos: t.position});
       }
       page = r.nextPageToken;
     } while (page);

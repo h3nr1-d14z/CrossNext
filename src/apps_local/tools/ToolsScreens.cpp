@@ -63,17 +63,46 @@ struct CalendarGrid {
 };
 CalendarGrid calendarGrid(fui::Rect body, const Model& m) {
   const bool wide = body.width > body.height;
-  const int navH = wide ? 42 : 58, gap = 10, rotateH = wide ? 40 : 56;
-  const int footer = wide ? 2 * rotateH + 2 * gap : 3 * rotateH + 3 * gap;
+  const int navH = wide ? 42 : 48, gap = wide ? 10 : 8, rotateH = wide ? 40 : 48;
+  const int footer = 2 * rotateH + 2 * gap;
   const int first = readingstats::dayIndex({m.year, m.month, 1});
   const int offset = (readingstats::weekday(first) + (m.sunday ? 1 : 0)) % 7;
   const int days = readingstats::daysInMonth(m.year, m.month);
-  return {fui::makeRect(body.x, body.y + navH + gap, body.width, body.height - navH - gap - footer), offset, days,
-          1 + (offset + days + 6) / 7};
+  const int rows = 1 + (offset + days + 6) / 7;
+  // Upright, the rest is for what is on that day.
+  const int height = wide ? body.height - navH - gap - footer : rows * 47;
+  return {fui::makeRect(body.x, body.y + navH + gap, body.width, height), offset, days, rows};
+}
+// What is on that day, a page at a time: a tap shows the next.
+void agenda(toybox::Screen& s, const Model& m, fui::Rect r) {
+  constexpr int row = 36;
+  if (!m.message.empty()) {
+    r.height -= 28;
+    dashboard::prose(s, fui::makeRect(r.x, r.bottom(), r.width, 28), m.message.c_str());
+  }
+  const int count = int(m.agenda.size()), fit = std::max(1, r.height / row);
+  if (!count) {
+    if (m.google) dashboard::prose(s, fui::makeRect(r.x, r.y, r.width, row), tr(STR_GOOGLE_NOTHING));
+    return;
+  }
+  const int page = count > fit ? std::max(1, fit - 1) : fit, pages = (count + page - 1) / page;
+  const int first = m.agendaPage % pages * page;
+  int y = r.y;
+  for (int n = first; n < std::min(count, first + page); ++n, y += row) {
+    const int indent = m.agenda[n].task ? 34 : 0;
+    if (indent) s.target().stroke(fui::makeRect(r.x + 4, y + 8, 20, 20), ink, 2, 4);
+    dashboard::prose(s, fui::makeRect(r.x + 4 + indent, y, r.width - 8 - indent, row), m.agenda[n].text.c_str(),
+                     fui::TextAlign::Left);
+  }
+  if (pages == 1) return;
+  char more[40];
+  std::snprintf(more, sizeof(more), tr(STR_GOOGLE_MORE), m.agendaPage % pages + 1, pages);
+  dashboard::prose(s, fui::makeRect(r.x, r.y + page * row, r.width, row), more);
+  dashboard::hit(s, r, MoreAgenda);
 }
 void calendar(toybox::Screen& s, const Model& m, Work& w, fui::Rect body) {
   const bool wide = body.width > body.height;
-  const int navH = wide ? 42 : 58, gap = 10, rotateH = wide ? 40 : 56;
+  const int navH = wide ? 42 : 48, gap = wide ? 10 : 8, rotateH = wide ? 40 : 48;
   std::snprintf(w.label, sizeof(w.label), "%s %d", I18N.get(months[m.month - 1]), m.year);
   caps(s, w, fui::makeRect(body.x + navH + 8, body.y, body.width - 2 * navH - 16, navH), w.label);
   button(s, w, fui::makeRect(body.x, body.y, navH, navH), "<", Previous);
@@ -117,6 +146,8 @@ void calendar(toybox::Screen& s, const Model& m, Work& w, fui::Rect body) {
     }
     if (dayName(m, moon, next, m.month, d))
       s.target().fill(fui::makeRect(cell.right() - 13, cell.y + 6, 7, 7), fui::Paint::solid(color));
+    if (m.busy & (1u << (d - 1)))
+      s.target().fill(fui::makeRect(cell.x + 5, cell.y + 5, 8, 8), fui::Paint::solid(color), 4);
     moon = next;
   }
   for (int col = 1; col < 7; ++col)
@@ -143,21 +174,35 @@ void calendar(toybox::Screen& s, const Model& m, Work& w, fui::Rect body) {
     text(s, fui::makeRect(r.x, r.y, r.width, r.height / 2), date, 3);
     text(s, fui::makeRect(r.x, r.y + r.height / 2, r.width, r.height / 2), moonText, r.height >= 56 ? 0 : 3);
   };
-  const int y = grid.bottom() + gap, half = (body.width - gap) / 2;
+  const int y = grid.bottom() + gap;
   if (wide) {
     const int side = body.width * 22 / 100;
     button(s, w, fui::makeRect(body.x, y, side, rotateH), tr(STR_TODAY), Today);
     dateLines(fui::makeRect(body.x + side + gap, y, body.width - 2 * side - 2 * gap, rotateH));
     button(s, w, fui::makeRect(body.right() - side, y, side, rotateH),
            m.sunday ? tr(STR_WEEK_SUNDAY) : tr(STR_WEEK_MONDAY), WeekStart);
-  } else {
-    dateLines(fui::makeRect(body.x, y, body.width, rotateH));
-    button(s, w, fui::makeRect(body.x, y + rotateH + gap, half, rotateH), tr(STR_TODAY), Today);
-    button(s, w, fui::makeRect(body.x + half + gap, y + rotateH + gap, half, rotateH),
-           m.sunday ? tr(STR_WEEK_SUNDAY) : tr(STR_WEEK_MONDAY), WeekStart);
+    control(s, w, fui::makeRect(body.x, body.bottom() - rotateH, body.width, rotateH), tr(STR_QUICK_ROTATE), Rotate, 0,
+            false, m.rotateRight ? &extra_rotate_cw_32 : &extra_rotate_ccw_32);
+    return;
   }
-  control(s, w, fui::makeRect(body.x, body.bottom() - rotateH, body.width, rotateH), tr(STR_QUICK_ROTATE), Rotate, 0,
-          false, m.rotateRight ? &extra_rotate_cw_32 : &extra_rotate_ccw_32);
+  const int buttons = body.bottom() - rotateH;
+  dateLines(fui::makeRect(body.x, y - 2, body.width, 56));
+  agenda(s, m, fui::makeRect(body.x, y + 58, body.width, buttons - gap - y - 58));
+  // Today, Sync when there is a link, the first day of the week, and Rotate.
+  const int week = 168, small = (body.width - rotateH - week - gap * (m.google ? 3 : 2)) / (m.google ? 2 : 1);
+  int x = body.x;
+  button(s, w, fui::makeRect(x, buttons, small, rotateH), tr(STR_TODAY), Today);
+  x += small + gap;
+  if (m.google) {
+    button(s, w, fui::makeRect(x, buttons, small, rotateH), tr(STR_GOOGLE_SYNC), Sync);
+    x += small + gap;
+  }
+  button(s, w, fui::makeRect(x, buttons, week, rotateH), m.sunday ? tr(STR_WEEK_SUNDAY) : tr(STR_WEEK_MONDAY),
+         WeekStart);
+  const auto turn = fui::makeRect(body.right() - rotateH, buttons, rotateH, rotateH);
+  dashboard::frame(s, turn);
+  dashboard::icon(s, turn.inset(fui::Insets{9, 9, 9, 9}), m.rotateRight ? extra_rotate_cw_32 : extra_rotate_ccw_32);
+  dashboard::hit(s, turn, Rotate);
 }
 void face(toybox::Screen& s, fui::Rect box, const Model& m) {
   const int size = std::min(int(box.width), int(box.height)), cx = box.x + box.width / 2, cy = box.y + box.height / 2,

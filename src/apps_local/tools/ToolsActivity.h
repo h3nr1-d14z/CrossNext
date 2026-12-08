@@ -3,6 +3,7 @@
 #include <vector>
 
 #include "../../activities/Activity.h"
+#include "../google/GoogleSync.h"
 #include "CounterInput.h"
 #include "ToolState.h"
 #include "ToolsScreens.h"
@@ -24,6 +25,9 @@ class ToolsActivity final : public Activity {
   toolsui::Model model;
   toolsui::Work work;
   std::vector<lunar::Personal> personal;
+  std::vector<googlesync::Event> events;
+  std::vector<googletasks::Task> dueTasks;
+  bool syncPending = false;
   tools::State state;
   toybox::Interactions interactions;
   std::atomic<bool> ready{false};
@@ -37,5 +41,7 @@ class ToolsActivity final : public Activity {
   void action(freeink::ui::ActionId, int value = 0);
   void updateTime(bool resetMonth);
   void loadPersonalDays();
+  void loadGoogle();
+  void fillAgenda();
   void persist();
 };

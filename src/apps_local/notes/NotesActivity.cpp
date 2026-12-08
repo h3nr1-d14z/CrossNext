@@ -7,6 +7,7 @@
 #include <WiFi.h>
 
 #include <cstdio>
+#include <ctime>
 
 #include "../../CrossPointSettings.h"
 #include "../../DevMode.h"
@@ -16,6 +17,8 @@
 #include "../../util/DeviceHostname.h"
 #include "../../util/QrUtils.h"
 #include "../Shelf.h"
+#include "../google/GoogleSync.h"
+#include "../reading/ReadingStatsCore.h"
 #include "../ui/Dashboard.h"
 #include "../ui/PixelMenuTheme.h"
 #include "../ui/ReadingToolsUi.h"
@@ -113,12 +116,23 @@ void NotesActivity::rebuildRows() {
     rowLine_.push_back(i);
     taskTexts_.push_back(notes::textOf(doc_, lines_[i]));
   }
+  taskDues_.assign(taskTexts_.size(), "");
+  if (todo && openName_ == notes::kFreeTasksName) {
+    auto synced = googlesync::tasks();
+    tm local{};
+    const time_t now = std::time(nullptr);
+    localtime_r(&now, &local);
+    const int today = readingstats::dayIndex({local.tm_year + 1900, local.tm_mon + 1, local.tm_mday});
+    for (size_t i = 0; i < taskTexts_.size(); i++)
+      taskDues_[i] = googlesync::dueLabel(googletasks::takeDue(synced, taskTexts_[i]), today, false);
+  }
   taskRows_.clear();
   taskRows_.reserve(taskTexts_.size());
   for (size_t i = 0; i < taskTexts_.size(); i++) {
     notesui::Task row;
     row.text = taskTexts_[i].c_str();
     row.checked = lines_[rowLine_[i]].checked;
+    row.due = taskDues_[i].c_str();
     taskRows_.push_back(row);
   }
 }
@@ -146,6 +160,8 @@ notesui::NoteModel NotesActivity::noteModel() const {
   model.todo = todo;
   model.freeTasks = openName_ == notes::kFreeTasksName;
   model.updated = updatedLabel;
+  model.canSync = todo && model.freeTasks && googlesync::configured();
+  model.syncText = syncText_.c_str();
   model.title = openName_ == notes::kFreeTasksName ? tr(STR_TODO_FREE_TASKS) : openName_.c_str();
   model.tasks = taskRows_.data();
   model.count = static_cast<int>(taskRows_.size());
@@ -742,6 +758,14 @@ void NotesActivity::loop() {
   if (!navigation.capture(mappedInput, millis())) LOG_ERR("APP-NAV", "Navigation queue full");
   RenderLock lock(RenderLock::Mode::Try);
   if (!lock.ownsLock()) return;
+  if (syncPending_ && interactionsReady_) {
+    syncPending_ = false;
+    googlesync::syncNow(syncText_);
+    reloadNote();
+    interactionsReady_ = false;
+    requestUpdate();
+    return;
+  }
   sectionnav::Input::Event navCommand{};
   const bool hasNavCommand = navigation.pop(navCommand);
   const bool navBack = hasNavCommand && navCommand.kind == sectionnav::Input::Kind::Back;
@@ -848,6 +872,12 @@ void NotesActivity::loop() {
       deckTop_ = 0;
       rebuildRows();
       relabelDeck();
+      interactionsReady_ = false;
+      requestUpdate();
+      return;
+    case notesui::ActionSync:
+      syncPending_ = true;
+      syncText_ = "Syncing with Google...";
       interactionsReady_ = false;
       requestUpdate();
       return;

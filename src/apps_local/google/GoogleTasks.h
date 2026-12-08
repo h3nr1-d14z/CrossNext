@@ -12,6 +12,7 @@
 namespace googletasks {
 struct Task {
   std::string id, text;
+  int due = 0;  // readingstats day index, 0 for none
 };
 
 struct Changes {
@@ -64,6 +65,17 @@ inline Changes changesSince(const std::vector<Task>& base, const std::string& do
   for (size_t n = 0; n < base.size(); ++n)
     if (!open[n]) out.done.push_back(base[n].id);
   return out;
+}
+
+// The due day of the first synced task with this text, which is then used up.
+inline int takeDue(std::vector<Task>& synced, const std::string& text) {
+  const std::string wanted = oneLine(text);
+  for (auto& task : synced) {
+    if (task.id.empty() || task.text != wanted) continue;
+    task.id.clear();
+    return task.due;
+  }
+  return 0;
 }
 
 inline std::string documentOf(const std::vector<Task>& tasks) {

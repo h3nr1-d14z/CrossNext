@@ -108,6 +108,10 @@ class NotesActivity final : public Activity {
   std::vector<notesui::Task> taskRows_;
   std::vector<std::string> deckTallies_;
   std::vector<std::string> taskTexts_;
+  std::vector<std::string> taskDues_;
+  // Google sync, from the button. Runs once "Syncing" is on the panel.
+  bool syncPending_ = false;
+  std::string syncText_;
   // Row index -> index into lines_. Blank lines are not drawn, so the two are
   // not the same number and ticking by row would tick the wrong line.
   std::vector<size_t> rowLine_;

@@ -207,8 +207,13 @@ bool parseForecast(const std::string& text, Cache& c) {
 }
 
 // What is still to do, the loose tasks first and then each list.
-std::vector<std::string> openTasks() {
-  std::vector<std::string> out;
+struct OpenTask {
+  std::string text;
+  int due = 0;
+};
+std::vector<OpenTask> openTasks() {
+  std::vector<OpenTask> out;
+  auto synced = googlesync::tasks();
   notes::Library library;
   library.filterTasks(true);
   library.scan();
@@ -217,7 +222,10 @@ std::vector<std::string> openTasks() {
     if (!library.load(name, doc)) return;
     const auto lines = notes::parse(doc);
     for (const size_t i : notes::drawnLines(doc, lines))
-      if (lines[i].isTask && !lines[i].checked) out.push_back(notes::textOf(doc, lines[i]));
+      if (lines[i].isTask && !lines[i].checked) {
+        const std::string text = notes::textOf(doc, lines[i]);
+        out.push_back({text, name == notes::kFreeTasksName ? googletasks::takeDue(synced, text) : 0});
+      }
   };
   collect(notes::kFreeTasksName);
   for (const auto& entry : library.entries()) collect(entry.name);
@@ -392,7 +400,7 @@ bool drawForecast(toybox::Screen& s, int top, int width, const Cache& c, int day
 // What is still on today, or from the evening tomorrow when today is done.
 std::vector<std::string> agenda(int day, int minute) {
   std::vector<std::string> out;
-  const auto events = googlesync::events();
+  const auto events = googlesync::events(day, day + 1);
   for (const bool tomorrow : {false, true}) {
     if (tomorrow && (!out.empty() || minute < 18 * 60)) break;
     // Appointments before whatever lasts all day.
@@ -449,7 +457,11 @@ void drawFooter(toybox::Screen& s, int top, int bottom, int width, const char* o
   }
   for (int n = 0; n < shown; ++n, y += row) {
     s.target().stroke(fui::makeRect(kMargin, y + 10, 22, 22), dashboard::ink, 2, 5);
-    label(s, fui::makeRect(kMargin + 34, y, width - 34, row), tasks[n].c_str(), Text);
+    const std::string due = googlesync::dueLabel(tasks[n].due, day, true);
+    const int dueWidth = due.empty() ? 0 : 104;
+    label(s, fui::makeRect(kMargin + 34, y, width - 34 - dueWidth, row), tasks[n].text.c_str(), Text);
+    if (dueWidth)
+      label(s, fui::makeRect(kMargin + width - dueWidth, y, dueWidth, row), due.c_str(), Small, fui::TextAlign::Right);
   }
   if (shown == total) return;
   char text[40];

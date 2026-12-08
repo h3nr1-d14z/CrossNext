@@ -1,12 +1,17 @@
 #include "GoogleSync.h"
 
 #include <ArduinoJson.h>
+#include <HalGPIO.h>
 #include <HalStorage.h>
 #include <Logging.h>
+#include <WiFi.h>
 
 #include <cstdio>
+#include <cstdlib>
+#include <ctime>
 
 #include "../network/RadioFailureReport.h"
+#include "../network/SavedWifi.h"
 #include "../notes/NotesLibrary.h"
 #include "../reading/ReadingStatsCore.h"
 #include "GoogleRoots.h"
@@ -21,9 +26,12 @@ namespace {
 constexpr const char* kConfigs[] = {"/google-sync.txt", "/google-sync.txt.txt", "/google-sync.rtf",
                                     "/google-sync.txt.rtf", "/google-sync"};
 constexpr const char* kState = "/.crosspoint/google.json";
+// One line an event: day, start, end and title, with tabs between. Apart from the
+// rest, so that months of them are not in memory during a TLS handshake.
+constexpr const char* kEvents = "/.crosspoint/google-events.txt";
 constexpr const char* kList = "/notes/.crossplay-free-tasks.md";
 constexpr const char* kHost = "https://script.google.com/";
-constexpr size_t kMaxState = 64 * 1024, kMaxAnswer = 48 * 1024;
+constexpr size_t kMaxState = 64 * 1024, kMaxAnswer = 64 * 1024;
 // Library::load() stops at 16 KB. A list cut short would read as tasks done.
 constexpr size_t kMaxList = 12 * 1024, kFullList = 16 * 1024;
 enum Failure { NoAnswer = 1, NotJson = 2, ScriptError = 3, BadAddress = 4, TooLong = 5 };
@@ -31,7 +39,7 @@ enum Failure { NoAnswer = 1, NotJson = 2, ScriptError = 3, BadAddress = 4, TooLo
 struct State {
   int64_t synced = 0, tried = 0;
   std::string problem;
-  std::vector<Event> events;
+  int script = 1;  // revision of Code.gs
   std::vector<googletasks::Task> tasks;  // as of the last sync
 };
 
@@ -42,11 +50,12 @@ State load() {
   if (!Storage.exists(kState) || !Storage.readFileToString("GSYNC", kState, kMaxState, text) ||
       deserializeJson(doc, text))
     return s;
-  s.synced = doc["synced"] | int64_t(0);
+  // 1.3 kept the events elsewhere: fetch them again.
+  if (Storage.exists(kEvents)) s.synced = doc["synced"] | int64_t(0);
+  s.script = doc["script"] | 1;
   s.tried = doc["tried"] | int64_t(0);
   s.problem = doc["problem"] | "";
-  for (JsonArrayConst e : doc["events"].as<JsonArrayConst>()) s.events.push_back({e[0] | 0, e[1] | 0, e[2] | 0, e[3] | ""});
-  for (JsonArrayConst t : doc["tasks"].as<JsonArrayConst>()) s.tasks.push_back({t[0] | "", t[1] | ""});
+  for (JsonArrayConst t : doc["tasks"].as<JsonArrayConst>()) s.tasks.push_back({t[0] | "", t[1] | "", t[2] | 0});
   return s;
 }
 
@@ -55,19 +64,13 @@ void save(const State& s) {
   doc["synced"] = s.synced;
   doc["tried"] = s.tried;
   doc["problem"] = s.problem;
-  auto events = doc["events"].to<JsonArray>();
-  for (const auto& e : s.events) {
-    auto row = events.add<JsonArray>();
-    row.add(e.day);
-    row.add(e.start);
-    row.add(e.end);
-    row.add(e.title);
-  }
+  doc["script"] = s.script;
   auto tasks = doc["tasks"].to<JsonArray>();
   for (const auto& t : s.tasks) {
     auto row = tasks.add<JsonArray>();
     row.add(t.id);
     row.add(t.text);
+    row.add(t.due);
   }
   std::string text;
   serializeJson(doc, text);
@@ -164,11 +167,16 @@ int sync(State& s, int64_t now, int& detail, std::string& message, const std::fu
   }
   if (doc["v"] != 1 || !doc["events"].is<JsonArrayConst>() || !doc["tasks"].is<JsonArrayConst>()) return NotJson;
   State next;
-  for (JsonArrayConst e : doc["events"].as<JsonArrayConst>())
-    next.events.push_back({dayOf(e[0] | ""), e[1] | 0, e[2] | 0, googletasks::oneLine(e[3] | "")});
+  next.script = doc["rev"] | 1;
+  std::string events = "v1\n";
+  for (JsonArrayConst e : doc["events"].as<JsonArrayConst>()) {
+    char when[40];
+    std::snprintf(when, sizeof(when), "%d\t%d\t%d\t", dayOf(e[0] | ""), e[1] | 0, e[2] | 0);
+    events += when + googletasks::oneLine(e[3] | "") + "\n";
+  }
   size_t size = 0;
   for (JsonArrayConst t : doc["tasks"].as<JsonArrayConst>()) {
-    googletasks::Task task{t[0] | "", googletasks::oneLine(t[1] | "")};
+    googletasks::Task task{t[0] | "", googletasks::oneLine(t[1] | ""), dayOf(t[2] | "")};
     size += task.text.size() + 7;
     if (size > kMaxList) break;
     if (!task.id.empty() && !task.text.empty()) next.tasks.push_back(std::move(task));
@@ -181,6 +189,7 @@ int sync(State& s, int64_t now, int& detail, std::string& message, const std::fu
   if (!library.load(notes::kFreeTasksName, current) || current != text) {
     if (!Storage.ensureDirectoryExists("/notes") || !library.save(notes::kFreeTasksName, text, message)) return TooLong;
   }
+  if (!Storage.writeFile(kEvents, events.c_str())) return TooLong;
   next.synced = now;
   s = std::move(next);
   return 0;
@@ -227,14 +236,78 @@ bool run(int64_t now, const std::function<bool()>& shouldAbort) {
   return !failure || waiting(now);
 }
 
-std::vector<Event> events() { return configured() ? load().events : std::vector<Event>(); }
+std::vector<Event> events(int fromDay, int toDay) {
+  std::vector<Event> out;
+  std::string text;
+  if (!configured() || !Storage.exists(kEvents) || !Storage.readFileToString("GSYNC", kEvents, kMaxState, text))
+    return out;
+  for (size_t at = 0; at < text.size();) {
+    size_t end = text.find('\n', at);
+    if (end == std::string::npos) end = text.size();
+    int day = 0, start = 0, stop = 0, title = 0;
+    if (std::sscanf(text.c_str() + at, "%d\t%d\t%d%n", &day, &start, &stop, &title) == 3 && day >= fromDay &&
+        day <= toDay && at + title < end)
+      out.push_back({day, start, stop, text.substr(at + title + 1, end - at - title - 1)});
+    at = end + 1;
+  }
+  return out;
+}
+
+std::vector<googletasks::Task> tasks() { return configured() ? load().tasks : std::vector<googletasks::Task>(); }
+
+std::string dueLabel(int due, int today, bool sleepScreen) {
+  if (!due) return {};
+  if (due == today) return sleepScreen ? "hôm nay" : "Today";
+  if (due == today + 1) return sleepScreen ? "mai" : "Tomorrow";
+  static constexpr const char* kDays[] = {"Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"};
+  const auto date = readingstats::dateFromDay(due);
+  const bool late = due < today;
+  char text[32];
+  std::snprintf(text, sizeof(text), "%s%d/%d",
+                sleepScreen ? (late ? "trễ " : "") : (late ? "Overdue " : ""), date.day, date.month);
+  return sleepScreen || late ? text : std::string(kDays[readingstats::weekday(due)]) + " " + text;
+}
+
+bool syncNow(std::string& message) {
+  if (address().empty()) {
+    message = "No link in google-sync.txt";
+    return false;
+  }
+  const auto stopped = [] {
+    gpio.update();
+    return gpio.isPressed(HalGPIO::BTN_POWER);
+  };
+  const bool radioWasOff = WiFi.getMode() == WIFI_MODE_NULL;
+  const auto joined = savedwifi::join(stopped);
+  bool ok = false;
+  if (joined == savedwifi::Result::Joined) {
+    const int64_t now = std::time(nullptr);
+    run(now, stopped);
+    const State s = load();
+    ok = s.synced == now;
+    tm local{};
+    const time_t at = now;
+    localtime_r(&at, &local);
+    char text[64];
+    std::snprintf(text, sizeof(text), s.script < 2 ? "Synced. Update the Google script for more" : "Synced at %02d:%02d",
+                  local.tm_hour, local.tm_min);
+    message = ok ? text : s.tried == now && !s.problem.empty() ? s.problem : "Sync stopped";
+  } else {
+    message = joined == savedwifi::Result::Stopped ? "Sync stopped" : "Could not join Wi-Fi";
+  }
+  if (radioWasOff) {
+    WiFi.disconnect(true);
+    WiFi.mode(WIFI_OFF);
+  }
+  return ok;
+}
 
 std::string status(int64_t now, const char* offline) {
   if (!configured()) return "Google: thiếu google-sync.txt";
   if (address().empty()) return "Google: cần link có đuôi /exec";
   const State s = load();
   if (now - s.synced <= 86400)
-    return s.events.empty() && s.tasks.empty() ? "Google: chưa có lịch, việc nào" : "";
+    return s.tasks.empty() && events(0, INT32_MAX).empty() ? "Google: chưa có lịch, việc nào" : "";
   if (offline) return std::string("Google: ") + offline;
   return s.problem.empty() ? "Google: đang chờ đồng bộ" : s.problem;
 }

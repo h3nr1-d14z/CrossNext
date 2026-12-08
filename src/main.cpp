@@ -62,6 +62,7 @@
 #include "apps_local/power/PowerButtonPolicy.h"
 #include "apps_local/power/PowerMenuActivity.h"
 #include "apps_local/powerprobe/PowerProbe.h"
+#include "apps_local/network/SavedWifi.h"
 #include "apps_local/today/Today.h"
 #include "apps_local/ui/RemoteBindingActions.h"
 #include "apps_local/ui/RemoteShortcutChoices.h"
@@ -659,24 +660,15 @@ static today::Issue fetchToday(bool& changed) {
     }
     return false;
   };
-  if (WiFi.status() != WL_CONNECTED) {
-    WIFI_STORE.loadFromFile();  // not read at boot
-    const auto cred = WIFI_STORE.findCredential(WIFI_STORE.getLastConnectedSsid());
-    if (!cred) return Issue::NoNetwork;
-    // As the Wi-Fi screen does it: no stale auto-connect, strongest access point.
-    WiFi.persistent(false);
-    WiFi.mode(WIFI_STA);
-    WiFi.disconnect(true, true);
-    delay(100);
-    WiFi.setScanMethod(WIFI_ALL_CHANNEL_SCAN);
-    WiFi.setSortMethod(WIFI_CONNECT_AP_BY_SIGNAL);
-    WiFi.begin(cred->ssid.c_str(), cred->password.empty() ? nullptr : cred->password.c_str());
-    const unsigned long started = millis();
-    while (WiFi.status() != WL_CONNECTED) {
-      if (interrupted()) return Issue::Stopped;
-      if (millis() - started >= 20000) return Issue::NotJoined;
-      delay(50);
-    }
+  switch (savedwifi::join(interrupted)) {
+    case savedwifi::Result::NoNetwork:
+      return Issue::NoNetwork;
+    case savedwifi::Result::NotJoined:
+      return Issue::NotJoined;
+    case savedwifi::Result::Stopped:
+      return Issue::Stopped;
+    case savedwifi::Result::Joined:
+      break;
   }
   trustedtime::startSync();
   for (int attempt = 0; attempt < 2; ++attempt) {
