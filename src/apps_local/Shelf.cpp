@@ -32,6 +32,7 @@
 #include "quotes/QuotesActivity.h"
 #include "solitaire/SolitaireActivity.h"
 #include "sudoku/SudokuActivity.h"
+#include "tienlen/TienLenActivity.h"
 #include "tools/ToolsActivity.h"
 #include "ui/AppMenuIcons.h"
 #include "ui/GameMenuIcons.h"
@@ -44,6 +45,7 @@ namespace {
 
 // Menu artwork uses upright flash masks; game boards own their own art.
 constexpr shelf::Item kGames[] = {
+    {"TIEN LEN", &gameicons::TienLen40, &TienLenActivity::create},
     {"CHESS", &gameicons::Chess40, &ChessActivity::create},
     {"CHECKERS", &gameicons::Checkers40, &DraughtsActivity::create},
     {"GO", &gameicons::Go40, &GoActivity::create},
@@ -391,6 +393,7 @@ const char* label(const char* stableTitle) {
   if (std::strcmp(stableTitle, "CHESS") == 0) return tr(STR_UI_CHESS_902609);
   if (std::strcmp(stableTitle, "BATTLESHIP") == 0) return tr(STR_UI_BATTLESHIP_4046EE);
   if (std::strcmp(stableTitle, "SOLITAIRE") == 0) return tr(STR_UI_SOLITAIRE_8C3ACB);
+  if (std::strcmp(stableTitle, "TIEN LEN") == 0) return "Tiến lên";
   if (std::strcmp(stableTitle, "HEARTS") == 0) return tr(STR_UI_HEARTS_29FBCB);
   if (std::strcmp(stableTitle, "D&DIAGRAMS") == 0) return tr(STR_UI_D_DIAGRAMS_8F0A7E);
   if (std::strcmp(stableTitle, "CHECKERS") == 0) return tr(STR_UI_CHECKERS_3296AA);
