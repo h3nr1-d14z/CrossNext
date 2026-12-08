@@ -5,7 +5,7 @@
 class GfxRenderer;
 
 // The "Today" sleep screen: a large clock, the date and lunar date, Hanoi
-// weather, the calendar and what is left to do. The clock runs from six to midnight: the
+// weather, prices, the calendar and what is left to do. The clock runs from six to midnight: the
 // device wakes every minute to change the digits, and every hour to repaint the
 // whole page. At night and on a low battery the day of the month takes its place.
 namespace today {
@@ -24,8 +24,8 @@ Tick tick();
 bool drawShownMinute(GfxRenderer& renderer);
 bool drawNextMinute(GfxRenderer& renderer);
 
-// The weather or the Google data is old enough to fetch, and the last try was
-// not just now. With nobody there, only every six and three hours.
+// The weather, the prices or the Google data is old enough to fetch, and the last try was
+// not just now. With nobody there, only every six hours, and every three for the rest.
 bool refreshDue(bool unattended);
 // Why there is no weather yet. Shown in its place.
 enum class Issue : uint8_t { None, NoNetwork, NotJoined, NotLoaded, LowBattery, Stopped };

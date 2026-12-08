@@ -21,6 +21,7 @@
 #include "../google/GoogleSync.h"
 #include "../notes/NotesCore.h"
 #include "../notes/NotesLibrary.h"
+#include "../prices/Prices.h"
 #include "../reading/ReadingStatsCore.h"
 #include "../ui/Dashboard.h"
 #include "../ui/PixelMenuTheme.h"
@@ -81,7 +82,7 @@ RTC_NOINIT_ATTR ClockState clockState;
 constexpr uint32_t kClockMagic = 0x70DAC10C;
 constexpr const char* kPage = "/.crosspoint/today.page";  // without the digits
 // Hours above minutes.
-constexpr int kClockHeight = 255, kClockGap = 28, kDigitWidth = 142, kClockLeft = 16;
+constexpr int kClockHeight = 255, kClockGap = 20, kDigitWidth = 142, kClockLeft = 16;
 // A minute wake aims this much ahead, the time it takes to boot and paint.
 constexpr int kWakeLead = 2;
 // Close enough to the next minute to show it.
@@ -418,11 +419,67 @@ std::vector<std::string> agenda(int day, int minute) {
   return out;
 }
 
+constexpr int kPriceBand = 80;
+
+// When a price was fetched: "15:00", or the date once the day has passed.
+std::string fetchedAt(int64_t at, int day) {
+  const time_t then = at;
+  tm local{};
+  localtime_r(&then, &local);
+  char text[16];
+  if (dayOf(local) == day)
+    std::snprintf(text, sizeof(text), "%02d:%02d", local.tm_hour, local.tm_min);
+  else
+    std::snprintf(text, sizeof(text), "%d/%d", local.tm_mday, local.tm_mon + 1);
+  return text;
+}
+
+// The last week as a line, ending in a dot at the price now.
+void drawTrend(toybox::Screen& s, fui::Rect r, const std::vector<double>& days) {
+  if (days.size() < 2) return;
+  const auto [low, high] = std::minmax_element(days.begin(), days.end());
+  const double span = *high - *low;
+  const auto at = [&](size_t n) {
+    const double up = span > 0 ? (days[n] - *low) / span : 0.5;
+    return fui::Point{int16_t(r.x + r.width * int(n) / int(days.size() - 1)), int16_t(r.y + r.height - up * r.height)};
+  };
+  for (size_t n = 1; n < days.size(); ++n) s.target().line(at(n - 1), at(n), 2, dashboard::ink);
+  const auto end = at(days.size() - 1);
+  toybox::disc(s, end.x, end.y, 4, fui::Color::Black);
+}
+
+// Up to two with the last week beside the price; three or four as narrow columns.
+void drawPrices(toybox::Screen& s, int top, int width, const std::vector<prices::Item>& items, int day, int64_t now) {
+  const auto right = fui::TextAlign::Right;
+  const int count = int(items.size()), gap = count == 4 ? 8 : 20;
+  const int cell = (width - gap * (count - 1)) / count;
+  for (int n = 0; n < count; ++n) {
+    const auto& item = items[n];
+    const int x = kMargin + n * (cell + gap);
+    const std::string name = prices::nameOf(item.id, true);
+    const std::string price = item.days.empty() ? "chưa có" : prices::priceText(item.id, item.days.back());
+    // A price that missed its three-hourly update says when it is from.
+    const std::string note =
+        item.at && now - item.at > 4 * 3600 ? fetchedAt(item.at, day) : prices::changeText(item.days);
+    const Font font = item.days.empty() || count == 4 ? Small : count == 3 ? Text : Strong;
+    if (count > 2) {
+      label(s, fui::makeRect(x, top + 1, cell, 24), name.c_str(), Small);
+      label(s, fui::makeRect(x, top + 24, cell, 30), price.c_str(), font);
+      label(s, fui::makeRect(x, top + 52, cell, 24), note.c_str(), Small);
+      continue;
+    }
+    label(s, fui::makeRect(x, top + 8, cell - 76, 26), name.c_str(), Small);
+    label(s, fui::makeRect(x + cell - 76, top + 8, 76, 26), note.c_str(), Small, right);
+    label(s, fui::makeRect(x, top + 34, 144, 38), price.c_str(), font);
+    drawTrend(s, fui::makeRect(x + 150, top + 43, cell - 155, 22), item.days);
+  }
+}
+
 // Below the rule: what is coming up and what is left to do, or the coming days
 // when that leaves room.
 void drawFooter(toybox::Screen& s, int top, int bottom, int width, const char* occasionText, bool occasionToday,
                 const Cache& c, int day, int minute, const std::string& problem) {
-  constexpr int row = 42, rows = 3;
+  constexpr int row = 40, rows = 3;
   const auto tasks = openTasks();
   const auto events = agenda(day, minute);
   std::vector<std::string> notices;
@@ -441,9 +498,9 @@ void drawFooter(toybox::Screen& s, int top, int bottom, int width, const char* o
   const int used = lines + std::min(total, room);
   int y = top + (bottom - top - used * row) / 2;
   if (used <= 1) {
-    const int height = 98 + used * (row + 4);
+    const int height = 98 + used * row;
     const int start = top + (bottom - top - height) / 2;
-    if (drawForecast(s, start, width, c, day)) y = start + 98 + 4;
+    if (drawForecast(s, start, width, c, day)) y = start + 98;
   }
   for (int n = 0; n < lines; ++n, y += row) {
     const int more = n == lines - 1 && hidden > 0 ? 56 : 0;
@@ -500,7 +557,7 @@ static bool drawPage(GfxRenderer& renderer, bool withClock) {
   const auto* weatherNow = forecastFor(cache, day);
 
   // The clock on the left, everything about the day in a column on the right.
-  constexpr int clockTop = 40, clockBottom = clockTop + 2 * kClockHeight + kClockGap;
+  constexpr int clockTop = 22, clockBottom = clockTop + 2 * kClockHeight + kClockGap;
   constexpr int clockWidth = 2 * kDigitWidth, left = kClockLeft + clockWidth + 4;
   const int column = full - kMargin - left;
   const auto right = fui::TextAlign::Right;
@@ -542,8 +599,14 @@ static bool drawPage(GfxRenderer& renderer, bool withClock) {
 
   bool occasionToday = false;
   const char* notice = occasion(day, name, sizeof(name), occasionToday) ? name : nullptr;
-  const int rule = clockBottom + 44;
+  const auto followed = prices::load();
+  int rule = clockBottom + (followed.empty() ? 44 : 18);
   target.fill(fui::makeRect(kMargin, rule, width, 2), dashboard::ink);
+  if (!followed.empty()) {
+    drawPrices(screen, rule + 2, width, followed, day, now);
+    rule += 2 + kPriceBand;
+    target.fill(fui::makeRect(kMargin, rule, width, 2), dashboard::ink);
+  }
   drawFooter(screen, rule + 4, height - 8, width, notice, occasionToday, cache, day, local.tm_hour * 60 + local.tm_min,
              googlesync::status(now, offlineText(cache.issue)));
 
@@ -613,8 +676,9 @@ bool refreshDue(bool unattended) {
   if ((!unattended || local.tm_hour % 6 == 0) && due(cache, now)) return true;
   // Not again right after failing to join the network, but soon enough for
   // someone setting it up.
-  return (!unattended || local.tm_hour % 3 == 0) &&
-         olderThan(cache.attempted, now, googlesync::waiting(now) ? 60 : kRetrySeconds) &&
+  if (unattended && local.tm_hour % 3) return false;
+  if (prices::due(now) && olderThan(cache.attempted, now, kRetrySeconds)) return true;
+  return olderThan(cache.attempted, now, googlesync::waiting(now) ? 60 : kRetrySeconds) &&
          googlesync::due(now, unattended);
 }
 
@@ -651,7 +715,8 @@ bool refresh(const std::function<bool()>& shouldAbort, bool& changed) {
   const bool wanted = olderThan(loadCache().fetched, now, kStaleSeconds);
   const bool ok = !wanted || refreshWeather(shouldAbort);
   changed |= wanted && ok;
-  // Marks its own try, so a second attempt at the weather does not repeat it.
+  // These mark their own try, so a second attempt at the weather does not repeat them.
+  if (!shouldAbort() && prices::due(now)) changed |= prices::run(now, shouldAbort);
   if (!shouldAbort() && googlesync::due(now, false)) changed |= googlesync::run(now, shouldAbort);
   return ok;
 }
