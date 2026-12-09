@@ -622,7 +622,10 @@ static bool drawPage(GfxRenderer& renderer, bool withClock) {
   constexpr int clockWidth = 2 * kDigitWidth, left = kClockLeft + clockWidth + 4;
   const int column = full - kMargin - left;
   const auto right = fui::TextAlign::Right;
+  // The battery heads the column, above the date.
   int y = clockTop - 6;
+  drawBattery(screen, full - kMargin, y, battery);
+  y += 32;
   if (clock) {
     label(screen, fui::makeRect(left, y, column, 38), weekday, Strong, right);
     std::snprintf(text, sizeof(text), "%d", local.tm_mday);
@@ -630,8 +633,7 @@ static bool drawPage(GfxRenderer& renderer, bool withClock) {
                    true);
     std::snprintf(text, sizeof(text), "tháng %d", local.tm_mon + 1);
     label(screen, fui::makeRect(left, y + 160, column, 32), text, Text, right);
-    drawBattery(screen, full - kMargin, y + 196, battery);
-    y += 228;
+    y += 196;
   } else {
     // No clock on a low battery: the day takes its place.
     const auto centre = fui::TextAlign::Center;
@@ -647,7 +649,6 @@ static bool drawPage(GfxRenderer& renderer, bool withClock) {
   label(screen, fui::makeRect(left, y, column, 28), moon.leap ? "Âm nhuận" : "Âm lịch", Small, right);
   std::snprintf(text, sizeof(text), "%d/%d", moon.day, moon.month);
   label(screen, fui::makeRect(left, y + 28, column, 38), text, Strong, right);
-  if (!clock) drawBattery(screen, full - kMargin, y + 84, battery);
   if (weatherNow) {
     drawWeatherToday(screen, left, clockBottom, column, *weatherNow, airAt(cache, now));
   } else {
