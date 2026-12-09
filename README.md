@@ -39,6 +39,10 @@ Firmware riêng cho máy đọc sách **Xteink X4 Pro**: gọn nhẹ, chỉ gi�
   ```
   Dòng có dấu ` = ` là mã bất kỳ: tên, rồi nội dung mã.
 
+**Discord**
+- Đọc và nhắn vào một kênh Discord qua relay riêng của bạn, gõ tiếng Việt bằng Telex. Tin mới được kiểm tra mỗi phút khi app đang mở
+- Cần file `/discord.json` trên thẻ nhớ: `{"url": "https://…", "key": "…", "title": "#kênh"}`
+
 **Tiện ích**: ghi chú, việc cần làm, đồng hồ, máy tính, bộ đếm, hình nền
 
 **Trò chơi**: Tiến lên miền Nam (đếm lá, ba máy), cờ vua, cờ đam, cờ vây, Othello, Connect Four, Battleship, Sudoku, Minesweeper, Picross, Wordle, 2048, Solitaire, Hearts
