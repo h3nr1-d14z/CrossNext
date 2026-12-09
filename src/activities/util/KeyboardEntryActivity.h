@@ -34,6 +34,7 @@ class KeyboardEntryActivity : public Activity {
         inputType(inputType) {}
 
   void onEnter() override;
+  void startOnNumbers() { startsOnNumbers = true; }
   void setCenteredText(bool centered) { centerInputText = centered; }
   void setPasswordVisible(bool visible) { passwordVisible = inputType == InputType::Password && visible; }
   void onExit() override;
@@ -70,6 +71,7 @@ class KeyboardEntryActivity : public Activity {
   bool typesVietnamese() const { return inputType == InputType::Text && layoutLanguage == Language::VI; }
   bool shifted = false;
   bool symbols = false;
+  bool startsOnNumbers = false;
   bool urlPanel = false;  // URL snippet panel replaces the letter layer
 
   // Key hit rects registered by the keyboard component during render(); loop()

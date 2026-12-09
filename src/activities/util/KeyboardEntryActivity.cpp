@@ -140,7 +140,7 @@ void KeyboardEntryActivity::onEnter() {
   showLangKey = inputType == InputType::Text;
   layoutLanguage = showLangKey && SETTINGS.keyboardTelex ? Language::VI : Language::EN;
   shifted = false;
-  symbols = false;
+  symbols = startsOnNumbers;
   urlPanel = false;
   cursorMode = false;
   togglePos = false;

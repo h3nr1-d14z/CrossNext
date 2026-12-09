@@ -29,6 +29,16 @@ Firmware riêng cho máy đọc sách **Xteink X4 Pro**: gọn nhẹ, chỉ gi�
 - Đọc tiếp tập đang dở, tải 5 tập kế từ máy chủ truyện ở nhà, xoá tập đã đọc
 - Tự lật trang sau 5 đến 30 giây: vuốt từ mép dưới lên khi đang đọc `.xtch`
 
+**QR Codes**
+- Mã nhận tiền VietQR của mọi tài khoản ngân hàng, tạo ngay trên máy, không cần mạng. Vuốt ngang để đổi mã
+- Thêm trong app, hoặc ghi vào `/qr.txt` trên thẻ nhớ, mỗi dòng một mã:
+  ```
+  MB 0123456789 Chi tiêu
+  Vietcombank 9876543210 Quỹ nhà
+  Wi-Fi khách = WIFI:T:WPA;S:ten-mang;P:mat-khau;;
+  ```
+  Dòng có dấu ` = ` là mã bất kỳ: tên, rồi nội dung mã.
+
 **Tiện ích**: ghi chú, việc cần làm, đồng hồ, máy tính, bộ đếm, hình nền
 
 **Trò chơi**: Tiến lên miền Nam (đếm lá, ba máy), cờ vua, cờ đam, cờ vây, Othello, Connect Four, Battleship, Sudoku, Minesweeper, Picross, Wordle, 2048, Solitaire, Hearts

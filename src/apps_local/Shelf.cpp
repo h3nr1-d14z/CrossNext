@@ -30,6 +30,7 @@
 #include "player/PlayerActivity.h"
 #include "pocketgames/PocketGamesActivity.h"
 #include "prices/PricesActivity.h"
+#include "qrcodes/QrCodesActivity.h"
 #include "quotes/QuotesActivity.h"
 #include "solitaire/SolitaireActivity.h"
 #include "sudoku/SudokuActivity.h"
@@ -64,6 +65,7 @@ constexpr shelf::Item kGames[] = {
 constexpr shelf::Item kApps[] = {
     {"COMICS", &appicons::Comics40, &ComicsActivity::create},
     {"PRICES", &appicons::Prices40, &PricesActivity::create},
+    {"QR CODES", &appicons::QrCodes40, &QrCodesActivity::create},
     {"TO DO LIST", &appicons::TodoList40, &NotesActivity::createTodo},
     {"NOTES", &appicons::Notes40, &NotesActivity::create},
     {"WALLPAPERS", &appicons::Wallpapers40, &WallpapersActivity::create},
