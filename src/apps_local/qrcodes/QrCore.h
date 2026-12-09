@@ -1,4 +1,5 @@
 #pragma once
+#include <algorithm>
 #include <cctype>
 #include <cstdint>
 #include <cstdio>
@@ -143,6 +144,50 @@ inline std::vector<std::string> splitLines(const std::string& text) {
   return lines;
 }
 
+// A code that joins a Wi-Fi network: WPA, or open when there is no password.
+inline std::string wifiEscape(const std::string& text) {
+  std::string out;
+  for (const char c : text) {
+    if (c == '\\' || c == ';' || c == ',' || c == ':' || c == '"') out += '\\';
+    out += c;
+  }
+  return out;
+}
+
+inline std::string wifiQr(const std::string& name, const std::string& password) {
+  if (password.empty()) return "WIFI:T:nopass;S:" + wifiEscape(name) + ";;";
+  return "WIFI:T:WPA;S:" + wifiEscape(name) + ";P:" + wifiEscape(password) + ";;";
+}
+
+// How the network is saved in /qr.txt; '=' would move where the label ends.
+inline std::string wifiLine(const std::string& name, const std::string& password) {
+  std::string title = "Wi-Fi " + name;
+  std::replace(title.begin(), title.end(), '=', '-');
+  return title + " = " + wifiQr(name, password);
+}
+
+// One field of a Wi-Fi code, unescaped: shown under it for guests who type.
+inline bool wifiField(const std::string& payload, const char key, std::string& out) {
+  if (payload.compare(0, 5, "WIFI:") != 0) return false;
+  size_t at = 5;
+  while (at < payload.size()) {
+    const char name = payload[at];
+    const bool wanted = at + 1 < payload.size() && payload[at + 1] == ':' && name == key;
+    std::string value;
+    at += 2;
+    for (; at < payload.size() && payload[at] != ';'; ++at) {
+      if (payload[at] == '\\' && at + 1 < payload.size()) ++at;
+      value += payload[at];
+    }
+    ++at;
+    if (wanted) {
+      out = value;
+      return true;
+    }
+  }
+  return false;
+}
+
 inline bool parseLine(const std::string& raw, Entry& out) {
   const std::string line = trim(raw);
   if (line.empty() || line[0] == '#') return false;
@@ -154,6 +199,10 @@ inline bool parseLine(const std::string& raw, Entry& out) {
     if (damaged(out.payload)) {
       out.payload.clear();
       out.detail = "This payment code is damaged";
+    } else if (std::string type, password; wifiField(out.payload, 'T', type)) {
+      out.detail = type == "nopass" ? "No password"
+                   : wifiField(out.payload, 'P', password) ? "Password: " + password
+                                                           : "";
     }
     return true;
   }

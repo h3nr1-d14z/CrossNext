@@ -131,14 +131,49 @@ void QrCodesActivity::askNote(const int bank, const std::string& account) {
     // Both would change how the line reads: see parseLine().
     std::replace(note.begin(), note.end(), '=', '-');
     if (!note.empty() && note[0] >= '0' && note[0] <= '9') note.insert(0, "- ");
-    auto content = lines;
-    content.push_back(std::string(qrcodes::kBanks[bank].code) + " " + account + (note.empty() ? "" : " " + note));
-    const int last = static_cast<int>(entries.size());
-    if (save(content))
-      open(View::Code, last);
-    else
-      open(View::List, 0, kNotSaved);
+    append(std::string(qrcodes::kBanks[bank].code) + " " + account + (note.empty() ? "" : " " + note));
   });
+}
+
+void QrCodesActivity::askWifiName(const std::string& typed, const char* title) {
+  // Plain: no Telex, a network name is typed as it is spelled.
+  auto keyboard = makeUniqueNoThrow<KeyboardEntryActivity>(renderer, mappedInput, title ? title : "Wi-Fi network name",
+                                                           typed, 32, InputType::Plain);
+  if (!keyboard) {
+    LOG_ERR("QR", "OOM: keyboard");
+    return;
+  }
+  startActivityForResult(std::move(keyboard), [this](const ActivityResult& result) {
+    if (result.isCancelled) return open(View::List, static_cast<int>(entries.size()) + 1);
+    const std::string name = std::get<KeyboardResult>(result.data).text;
+    if (qrcodes::trim(name).empty() || name.size() > 32) return askWifiName(name, "A name, 32 characters at most");
+    askWifiPassword(name);
+  });
+}
+
+void QrCodesActivity::askWifiPassword(const std::string& name, const std::string& typed, const char* title) {
+  auto keyboard = makeUniqueNoThrow<KeyboardEntryActivity>(
+      renderer, mappedInput, title ? title : "Password, empty if open", typed, 63, InputType::Password);
+  if (!keyboard) {
+    LOG_ERR("QR", "OOM: keyboard");
+    return;
+  }
+  startActivityForResult(std::move(keyboard), [this, name](const ActivityResult& result) {
+    if (result.isCancelled) return open(View::List, static_cast<int>(entries.size()) + 1);
+    const std::string password = std::get<KeyboardResult>(result.data).text;
+    if (!password.empty() && password.size() < 8) return askWifiPassword(name, password, "8 to 63 characters");
+    append(qrcodes::wifiLine(name, password));
+  });
+}
+
+void QrCodesActivity::append(const std::string& line) {
+  auto content = lines;
+  content.push_back(line);
+  const int last = static_cast<int>(entries.size());
+  if (save(content))
+    open(View::Code, last);
+  else
+    open(View::List, 0, kNotSaved);
 }
 
 void QrCodesActivity::toTop() {
@@ -188,7 +223,7 @@ bool QrCodesActivity::handleCustomInput() {
 }
 
 int QrCodesActivity::listCount() const {
-  return view == View::List ? static_cast<int>(entries.size()) + 1 : view == View::Banks ? qrcodes::kBankCount : 0;
+  return view == View::List ? static_cast<int>(entries.size()) + 2 : view == View::Banks ? qrcodes::kBankCount : 0;
 }
 
 void QrCodesActivity::activateIndex(const int index) {
@@ -198,8 +233,12 @@ void QrCodesActivity::activateIndex(const int index) {
     askAccount(index);
   else if (index < static_cast<int>(entries.size()))
     open(View::Code, index);
-  else if (readable)
+  else if (!readable)
+    return;
+  else if (index == static_cast<int>(entries.size()))
     open(View::Banks);
+  else
+    askWifiName();
 }
 
 void QrCodesActivity::onBackButton() {
@@ -266,9 +305,13 @@ void QrCodesActivity::buildScreen(UiScreen& screen) {
         const auto& entry = entries[n];
         item.label = entry.title.c_str();
         subtitles[n] = entry.note.empty() ? entry.detail : entry.detail + "  " + entry.note;
-      } else {
+      } else if (n == static_cast<int>(entries.size())) {
         item.label = "Add a bank account";
         subtitles[n] = message.empty() ? "Or write them in /qr.txt" : message;
+        item.value = "+";
+      } else {
+        item.label = "Add a Wi-Fi network";
+        subtitles[n] = "Guests scan it to join";
         item.value = "+";
       }
       if (!subtitles[n].empty()) item.subtitle = subtitles[n].c_str();

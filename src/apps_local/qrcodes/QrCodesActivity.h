@@ -34,6 +34,9 @@ class QrCodesActivity final : public UiListActivity {
   void step(int by);
   void askAccount(int bank, const std::string& typed = {}, const char* title = nullptr);
   void askNote(int bank, const std::string& account);
+  void askWifiName(const std::string& typed = {}, const char* title = nullptr);
+  void askWifiPassword(const std::string& name, const std::string& typed = {}, const char* title = nullptr);
+  void append(const std::string& line);
   void toTop();
   void remove();
   void buildCode(UiScreen& screen);

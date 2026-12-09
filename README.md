@@ -31,6 +31,7 @@ Firmware riêng cho máy đọc sách **Xteink X4 Pro**: gọn nhẹ, chỉ gi�
 
 **QR Codes**
 - Mã nhận tiền VietQR của mọi tài khoản ngân hàng, tạo ngay trên máy, không cần mạng. Vuốt ngang để đổi mã
+- Mã Wi-Fi cho khách quét là vào mạng, mật khẩu ghi ngay dưới mã cho máy không quét được
 - Thêm trong app, hoặc ghi vào `/qr.txt` trên thẻ nhớ, mỗi dòng một mã:
   ```
   MB 0123456789 Chi tiêu
