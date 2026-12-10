@@ -34,6 +34,7 @@
 #include "discord/DiscordActivity.h"
 #include "quotes/QuotesActivity.h"
 #include "solitaire/SolitaireActivity.h"
+#include "kakuro/KakuroActivity.h"
 #include "sudoku/SudokuActivity.h"
 #include "tienlen/TienLenActivity.h"
 #include "tools/ToolsActivity.h"
@@ -61,6 +62,7 @@ constexpr shelf::Item kGames[] = {
     {"HEARTS", &gameicons::Hearts40, &HeartsActivity::create},
     {"CONNECT FOUR", &gameicons::ConnectFour40, &ConnectFourActivity::create},
     {"SUDOKU", &gameicons::Sudoku40, &SudokuActivity::create},
+    {"KAKURO", &gameicons::Kakuro40, &KakuroActivity::create},
     {"OTHELLO", &navicons::Othello32, &PocketGamesActivity::createOthello},
 };
 constexpr shelf::Item kApps[] = {
