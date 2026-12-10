@@ -7,7 +7,8 @@
 #include "DiscordCore.h"
 #include "activities/CatalogActivity.h"
 
-// One Discord channel through the user's relay: read it, write to it.
+// Discord through the user's relay: where the user was tagged or answered,
+// anywhere in the server, and one channel to read and write.
 class DiscordActivity final : public CatalogActivity {
  public:
   static std::unique_ptr<Activity> create(GfxRenderer&, MappedInputManager&);
@@ -15,6 +16,10 @@ class DiscordActivity final : public CatalogActivity {
   void onEnter() override;
 
  private:
+  enum class View : uint8_t { Home, Channel, Mentions, Mention };
+  static constexpr int kHomeMentions = 0, kHomeChannel = 1;
+
+  View view = View::Home;
   discord::Config config;
   bool configured = false;
   std::vector<discord::Message> messages;
@@ -23,6 +28,24 @@ class DiscordActivity final : public CatalogActivity {
   std::vector<freeink::ui::ListItem> listItems;
   unsigned long nextPoll = 0, lastRead = 0;
   bool readOnce = false;
+
+  std::vector<discord::Mention> mentions;  // oldest first; shown newest first
+  std::string mentionsLatest, mentionStatus = "Checking";
+  std::string seenId, seenAtOpen;  // newest mention the user has looked at
+  discord::Sweep sweep;
+  unsigned long nextMentions = 0;
+  bool mentionsOnce = false;
+  int shownMention = 0;  // row in the list, 0 = newest
+  std::vector<std::string> subtitles, times;
+  std::string channelName;  // as the relay names it
+
+  void fetchMentions();
+  void open(View next, int select);
+  void step(int by);
+  void markSeen();
+  int unseen() const;
+  const discord::Mention& mentionAt(int row) const { return mentions[mentions.size() - 1 - row]; }
+  void buildMention(UiScreen& screen);
 
   int request(const char* method, const std::string& path, const std::string& body, std::string& answer);
   void poll();

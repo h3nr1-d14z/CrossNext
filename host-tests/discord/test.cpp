@@ -41,6 +41,27 @@ int main() {
   }
   CHECK(held.size() == kKeep && held.back().id == "200000000000000069" && latest == held.back().id);
 
+  CHECK(clean("\xF0\x9F\x99\x8B Needs 1\xEF\xB8\x8F\xE2\x83\xA3 ắ", 100) == " Needs 1 ắ");
+  CHECK(clean("\xE2\x9C\x85 ok \xE2\x9A\xA0 \xE2\x8F\xB0 \xE2\x80\xA6", 20) == " ok   \xE2\x80\xA6");  // check, warning, alarm; ellipsis stays
+  CHECK(clean("\na\n\n\nb\n", 10) == "a\nb\n");
+  CHECK(clean("a\xE1\xBA", 10) == "a" && clean("\xFF" "b", 10) == "b");
+  std::vector<Mention> seen;
+  std::string top;
+  Sweep sweep;
+  const char* tagged = R"({"mentions":[
+    {"id":"300000000000000001","channel":"chung","author":"Lan","text":"@Hieu xem PR","why":"mention","createdAt":"2026-12-10T01:00:00Z","parent":{"author":"Minh","text":"PR #12"}},
+    {"id":"300000000000000002","channel":"chung","author":"Lan","text":"xong rồi","why":"reply","parent":{"author":"","text":""}},
+    {"id":"300000000000000003","channel":"x","author":"Lan","text":"no parent","why":"mention","parent":null}],
+    "latestId":"300000000000000003","scanned":{"read":40,"total":576}})";
+  CHECK(mergeMentions(tagged, seen, top, sweep) == 3);
+  CHECK(seen[0].hasParent && seen[0].parentAuthor == "Minh" && seen[0].parentText == "PR #12" && !seen[0].reply);
+  CHECK(seen[0].at == 1796864400);
+  CHECK(seen[1].reply && seen[1].hasParent && seen[1].parentText.empty());
+  CHECK(!seen[2].hasParent && top == "300000000000000003" && sweep.read == 40 && sweep.total == 576);
+  CHECK(mergeMentions(tagged, seen, top, sweep) == 0);
+  CHECK(mergeMentions(R"({"error":{"code":"RATE_LIMITED"}})", seen, top, sweep) == -1);
+  CHECK(mergeMentions(R"({"mentions":[],"latestId":null})", seen, top, sweep) == 0 && sweep.total == 576);
+
   CHECK(errorCode(429, R"({"error":{"code":"RATE_LIMITED","message":"x"}})") == "RATE_LIMITED");
   CHECK(errorCode(0, "") == "NO_CONNECTION" && errorCode(500, "<html>") == "HTTP_500");
   CHECK(sendBody("Xin \"chào\"\n") == R"({"text":"Xin \"chào\"\n"})");

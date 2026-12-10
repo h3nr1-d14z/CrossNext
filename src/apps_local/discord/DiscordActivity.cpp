@@ -52,6 +52,43 @@ std::string clock(int64_t at) {
   return text;
 }
 
+constexpr const char* kSeenFile = "/.crosspoint/discord-seen.txt";
+
+// Today "14:05", before that "9/12": short enough for the end of a row.
+std::string shortClock(int64_t at) {
+  if (!at) return {};
+  const time_t when = at, now = std::time(nullptr);
+  tm local{}, today{};
+  localtime_r(&when, &local);
+  localtime_r(&now, &today);
+  char text[16];
+  if (local.tm_yday == today.tm_yday && local.tm_year == today.tm_year)
+    std::snprintf(text, sizeof(text), "%02d:%02d", local.tm_hour, local.tm_min);
+  else
+    std::snprintf(text, sizeof(text), "%d/%d", local.tm_mday, local.tm_mon + 1);
+  return text;
+}
+
+// Wrapped from the top of `box`, long words broken: the SDK's own layout, so
+// what is drawn agrees with measureWrappedText. Returns the height used.
+int drawWrapped(fui::DrawTarget& target, const fui::Rect box, const std::string& text, fui::TextStyle style) {
+  if (text.empty()) return 0;
+  const int height = fui::measureWrappedText(target, text.c_str(), style, box.width).height;
+  fui::TextStyle line = style;
+  line.maxLines = 1;
+  fui::layoutText(target, fui::makeRect(box.x, box.y, box.width, height), text.c_str(), style,
+                  [&](const char* run, const fui::Rect r) { target.text(r, run, line); });
+  return height;
+}
+
+// The first line of `text`, cut to about `max` code points.
+std::string firstLine(const std::string& text, size_t max) {
+  std::string line = text.substr(0, text.find('\n'));
+  std::string cut = discord::clean(line.c_str(), max);
+  if (cut.size() < line.size()) cut += "...";
+  return cut;
+}
+
 }  // namespace
 
 std::unique_ptr<Activity> DiscordActivity::create(GfxRenderer& renderer, MappedInputManager& input) {
@@ -67,6 +104,11 @@ void DiscordActivity::onEnter() {
     status = "Put /discord.json on the card: the relay's url and this reader's key";
     show(false);
     return;
+  }
+  std::string seen;
+  if (Storage.exists(kSeenFile) && Storage.readFileToString("DISCORD", kSeenFile, 64, seen)) {
+    seen = seen.substr(0, seen.find_first_of("\r\n"));
+    if (discord::idOk(seen)) seenId = seen;
   }
   status = "Connecting";
   show(false);
@@ -133,6 +175,9 @@ void DiscordActivity::poll() {
   std::string next;
   if (code == 200 && (added = discord::merge(answer, messages, latest)) >= 0) {
     readOnce = true;
+    JsonDocument doc;
+    if (!deserializeJson(doc, answer) && doc["channel"].is<const char*>())
+      channelName = discord::clean(doc["channel"].as<const char*>(), 48);
     tm local{};
     const time_t now = std::time(nullptr);
     localtime_r(&now, &local);
@@ -144,12 +189,40 @@ void DiscordActivity::poll() {
     LOG_ERR("DISCORD", "read failed: %d %s", code, next.c_str());
   }
   // Repaint only for something new to show.
-  if (added > 0 || next.rfind("Checked", 0) != 0 || status.rfind("Checked", 0) != 0 || state != State::BROWSING) {
-    status = next;
-    show(added > 0 && atBottom);
+  const bool repaint =
+      added > 0 || next.rfind("Checked", 0) != 0 || status.rfind("Checked", 0) != 0 || state != State::BROWSING;
+  status = next;
+  if (repaint && view == View::Channel) show(added > 0 && atBottom);
+}
+
+void DiscordActivity::fetchMentions() {
+  std::string path = "/v1/mentions", answer;
+  if (!mentionsLatest.empty()) path += "?after=" + mentionsLatest;
+  nextMentions = millis() + config.poll * 1000UL;
+  const int code = request("GET", path, "", answer);
+  const discord::Sweep before = sweep;
+  int added = 0;
+  std::string next;
+  if (code == 200 && (added = discord::mergeMentions(answer, mentions, mentionsLatest, sweep)) >= 0) {
+    mentionsOnce = true;
+    JsonDocument doc;
+    if (!deserializeJson(doc, answer) && doc["home"].is<const char*>())
+      channelName = discord::clean(doc["home"].as<const char*>(), 48);
   } else {
-    status = next;
+    next = discord::errorCode(code, answer);
+    LOG_ERR("DISCORD", "mentions failed: %d %s", code, next.c_str());
   }
+  const bool swept = before.read != sweep.read || before.total != sweep.total;
+  const bool repaint = added > 0 || next != mentionStatus || state != State::BROWSING || (swept && view == View::Home);
+  mentionStatus = next;
+  if (view == View::Mentions || view == View::Mention) markSeen();
+  if (!repaint || view == View::Channel || view == View::Mention) {
+    if (state != State::BROWSING) show(false);
+    return;
+  }
+  // New ones go on top: keep the row the user was on.
+  const int select = view == View::Mentions ? static_cast<int>(nav.selected) + added : static_cast<int>(nav.selected);
+  open(view, select);
 }
 
 void DiscordActivity::compose(const std::string& draft) {
@@ -186,78 +259,294 @@ void DiscordActivity::show(const bool toBottom) {
     closeRouting();  // taps must not land on the rows being replaced
     listItems.clear();
     state = State::BROWSING;
-    if (toBottom || !readOnce) nav.requestSelection(listCount() - 1);
+    if (view == View::Channel && (toBottom || !readOnce)) nav.requestSelection(listCount() - 1);
   }
   requestUpdate();
 }
 
+void DiscordActivity::markSeen() {
+  if (mentions.empty() || (!seenId.empty() && !discord::newer(mentions.back().id, seenId))) return;
+  seenId = mentions.back().id;
+  if (!Storage.writeFile(kSeenFile, seenId.c_str())) LOG_ERR("DISCORD", "could not save %s", kSeenFile);
+}
+
+void DiscordActivity::open(const View next, const int select) {
+  if (next == View::Mentions && view != View::Mentions && view != View::Mention) {
+    // The rows new now stay marked while the list is open.
+    seenAtOpen = seenId;
+    markSeen();
+  }
+  {
+    RenderLock lock(*this);
+    closeRouting();
+    listItems.clear();
+    view = next;
+    state = State::BROWSING;
+    nav.requestSelection(std::max(0, std::min(select, listCount() - 1)));
+  }
+  requestUpdate();
+}
+
+void DiscordActivity::step(const int by) {
+  const int count = static_cast<int>(mentions.size());
+  const int next = shownMention + by;
+  if (next < 0 || next >= count) return;
+  shownMention = next;
+  open(View::Mention, 0);
+}
+
+int DiscordActivity::unseen() const {
+  int count = 0;
+  for (auto it = mentions.rbegin(); it != mentions.rend() && (seenId.empty() || discord::newer(it->id, seenId)); ++it)
+    ++count;
+  return count;
+}
+
 void DiscordActivity::startBrowse() {
   beginLoading();
-  poll();
+  fetchMentions();
+  if (state != State::BROWSING) show(false);
 }
 
 void DiscordActivity::wifiSelectionCancelled() {
-  status = "No Wi-Fi";
+  status = mentionStatus = "No Wi-Fi";
   show(false);
 }
 
 bool DiscordActivity::handleCustomInput() {
-  if (configured && state == State::BROWSING && readOnce && static_cast<long>(millis() - nextPoll) >= 0 &&
-      wifiConnected())
-    poll();
+  const auto due = [](unsigned long at) { return static_cast<long>(millis() - at) >= 0; };
+  if (configured && state == State::BROWSING && wifiConnected()) {
+    if (view == View::Channel && readOnce && due(nextPoll))
+      poll();
+    else if (view != View::Channel && mentionsOnce && due(nextMentions))
+      fetchMentions();
+  }
+  if (view == View::Mention && state == State::BROWSING) {
+    const auto swipe = mappedInput.wasSwipe();
+    if (swipe == MappedInputManager::SwipeDir::Left || mappedInput.wasPressed(MappedInputManager::Button::NavNext)) {
+      step(1);
+      return true;
+    }
+    if (!mappedInput.wasReleased(MappedInputManager::Button::Back) &&
+        (swipe == MappedInputManager::SwipeDir::Right ||
+         mappedInput.wasPressed(MappedInputManager::Button::NavPrevious))) {
+      step(-1);
+      return true;
+    }
+  }
   return CatalogActivity::handleCustomInput();
 }
 
 int DiscordActivity::listCount() const {
-  return state == State::BROWSING ? static_cast<int>(messages.size()) + 1 : 0;
+  if (state != State::BROWSING) return 0;
+  switch (view) {
+    case View::Home:
+      return 2;
+    case View::Channel:
+      return static_cast<int>(messages.size()) + 1;
+    case View::Mentions:
+      return std::max<int>(1, static_cast<int>(mentions.size()));
+    case View::Mention:
+      return 0;
+  }
+  return 0;
 }
 
 void DiscordActivity::activateIndex(const int index) {
-  if (state != State::BROWSING || index != static_cast<int>(messages.size())) return;
+  if (state != State::BROWSING || index < 0 || index >= listCount()) return;
   app.clearTapFlash();
   if (!configured) return;
+  if (view == View::Home) {
+    if (index == kHomeMentions) return open(View::Mentions, 0);
+    open(View::Channel, 0);
+    show(true);
+    if (!readOnce && wifiConnected()) {
+      beginLoading();
+      poll();
+      if (state != State::BROWSING) show(true);
+    }
+    return;
+  }
+  if (view == View::Mentions) {
+    if (index >= static_cast<int>(mentions.size())) return;
+    shownMention = index;
+    return open(View::Mention, 0);
+  }
+  if (view != View::Channel || index != static_cast<int>(messages.size())) return;
   if (!wifiConnected()) return checkAndConnectWifi();
   compose();
 }
 
 void DiscordActivity::onBackButton() {
-  if (state == State::BROWSING)
-    shelf::leave(renderer, mappedInput);
-  else
-    show(false);
+  if (state != State::BROWSING) return show(false);
+  switch (view) {
+    case View::Home:
+      return shelf::leave(renderer, mappedInput);
+    case View::Channel:
+      return open(View::Home, kHomeChannel);
+    case View::Mentions:
+      return open(View::Home, kHomeMentions);
+    case View::Mention:
+      return open(View::Mentions, shownMention);
+  }
+}
+
+// The message it answers in a frame on top, then the message itself, larger.
+void DiscordActivity::buildMention(UiScreen& screen) {
+  const auto& m = mentionAt(shownMention);
+  const fui::Rect body = screen.body();
+  auto& target = screen.target();
+  const int left = body.x + 4, width = body.width - 8, bottom = body.bottom() - 4;
+  int y = body.y + 10;
+
+  const std::string when = clock(m.at);
+  std::string where = "#" + m.channel + (when.empty() ? "" : "  ·  " + when);
+  fui::TextStyle small;
+  small.font = pixelui::kSmall;
+  small.maxLines = 1;
+  target.text(fui::makeRect(left, y, width, target.lineHeight(small.font)), where.c_str(), small);
+  y += target.lineHeight(small.font) + 10;
+
+  if (m.hasParent) {
+    constexpr int pad = 12;
+    fui::TextStyle who = small;
+    who.bold = true;
+    const char* title = m.parentAuthor.empty() ? "The message it answers could not be read" : m.parentAuthor.c_str();
+    fui::TextStyle quote = small;
+    quote.maxLines = 7;
+    const int inner = width - 2 * pad;
+    const int titleHeight = target.lineHeight(small.font);
+    const int quoteHeight =
+        m.parentText.empty() ? 0 : fui::measureWrappedText(target, m.parentText.c_str(), quote, inner).height;
+    const int boxHeight = 2 * pad + titleHeight + (quoteHeight ? 4 + quoteHeight : 0);
+    target.stroke(fui::makeRect(left, y, width, boxHeight), fui::Paint::solid(fui::Color::Black), 2, 8);
+    target.text(fui::makeRect(left + pad, y + pad, inner, titleHeight), title, who);
+    if (quoteHeight) drawWrapped(target, fui::makeRect(left + pad, y + pad + titleHeight + 4, inner, quoteHeight), m.parentText, quote);
+    y += boxHeight + 16;
+  }
+
+  fui::TextStyle author;
+  author.font = pixelui::kBody;
+  author.bold = true;
+  const std::string by = m.author + (m.reply ? "  answered you" : "  tagged you");
+  const int authorHeight = target.lineHeight(author.font);
+  target.text(fui::makeRect(left, y, width, authorHeight), by.c_str(), author);
+  y += authorHeight + 6;
+
+  fui::TextStyle text;
+  text.font = pixelui::kBody;
+  const int lines = (bottom - y) / std::max<int>(1, target.lineHeight(text.font));
+  text.maxLines = static_cast<uint8_t>(std::max(1, std::min(16, lines)));
+  drawWrapped(target, fui::makeRect(left, y, width, bottom - y), m.text, text);
 }
 
 void DiscordActivity::buildScreen(UiScreen& screen) {
   pixelui::FontScope fonts(uiTarget, renderer, true);
-  pluginui::header(screen, configured ? config.title.c_str() : "Discord", toybox::headerStatus(renderer));
+  char title[48] = "Discord";
+  if (view == View::Channel && configured)
+    std::snprintf(title, sizeof(title), "%s", channelName.empty() ? config.title.c_str() : ("#" + channelName).c_str());
+  if (view == View::Mentions) std::snprintf(title, sizeof(title), "Mentions");
+  if (view == View::Mention)
+    std::snprintf(title, sizeof(title), "%d of %d", shownMention + 1, static_cast<int>(mentions.size()));
+  pluginui::header(screen, title, toybox::headerStatus(renderer));
   if (buildStatusScreen(screen)) return;
-  if (listItems.empty()) {
-    labels.clear();
-    labels.reserve(messages.size());
-    for (const auto& m : messages) {
-      const std::string when = clock(m.at);
-      labels.push_back(when.empty() ? m.author : m.author + "  ·  " + when);
-    }
-    listItems.reserve(messages.size() + 1);
-    for (size_t n = 0; n < messages.size(); ++n) {
-      fui::ListItem item;
-      item.label = labels[n].c_str();
-      item.subtitle = messages[n].text.empty() ? nullptr : messages[n].text.c_str();
-      item.actionValue = static_cast<int16_t>(n);
-      listItems.push_back(item);
-    }
-    fui::ListItem write;
-    write.label = configured ? "Write a message" : "Not set up";
-    write.subtitle = status.c_str();
-    write.value = configured ? "+" : nullptr;
-    write.actionValue = static_cast<int16_t>(messages.size());
-    listItems.push_back(write);
+  if (view == View::Mention) {
+    if (shownMention < static_cast<int>(mentions.size())) buildMention(screen);
+    return;
   }
   fui::ListProps props;
   pluginui::styleRows(props, false);
-  props.subtitleText.maxLines = 14;
   props.labelText.bold = true;
   props.labelText.maxLines = 1;
+  props.subtitleText.maxLines = 14;
+  if (listItems.empty()) {
+    labels.clear();
+    subtitles.clear();
+    if (view == View::Home) {
+      labels.resize(2);
+      subtitles.resize(2);
+      const int fresh = unseen();
+      labels[0] = fresh ? "Mentions  (" + std::to_string(fresh) + " new)" : "Mentions";
+      if (!mentionsOnce) {
+        subtitles[0] = mentionStatus;
+      } else if (mentions.empty()) {
+        subtitles[0] = "None yet";
+      } else {
+        const auto& last = mentions.back();
+        subtitles[0] = last.author + " in #" + last.channel + "  ·  " + clock(last.at);
+      }
+      if (sweep.total > 0 && sweep.read < sweep.total)
+        subtitles[0] += "\nLooking through channels: " + std::to_string(sweep.read) + " of " + std::to_string(sweep.total);
+      labels[1] = !configured ? "Not set up" : channelName.empty() ? config.title : "#" + channelName;
+      subtitles[1] = messages.empty() ? "Read and write" : messages.back().author + ": " + firstLine(messages.back().text, 60);
+      for (int n = 0; n < 2; ++n) {
+        fui::ListItem item;
+        item.label = labels[n].c_str();
+        item.subtitle = subtitles[n].c_str();
+        item.value = ">";
+        item.actionValue = static_cast<int16_t>(n);
+        listItems.push_back(item);
+      }
+    } else if (view == View::Mentions) {
+      const int count = static_cast<int>(mentions.size());
+      labels.resize(std::max(1, count));
+      subtitles.resize(std::max(1, count));
+      times.assign(std::max(1, count), std::string());
+      for (int n = 0; n < count; ++n) {
+        const auto& m = mentionAt(n);
+        labels[n] = m.author + "  ·  #" + m.channel;
+        if (seenAtOpen.empty() || discord::newer(m.id, seenAtOpen)) labels[n] = "NEW  " + labels[n];
+        times[n] = shortClock(m.at);
+        std::string& sub = subtitles[n];
+        if (m.hasParent)
+          sub = "> " + (m.parentAuthor.empty() ? std::string("(not readable)")
+                                               : m.parentAuthor + ": " + firstLine(m.parentText, 70)) +
+                "\n";
+        sub += m.text;
+      }
+      for (int n = 0; n < count; ++n) {
+        fui::ListItem item;
+        item.label = labels[n].c_str();
+        item.subtitle = subtitles[n].c_str();
+        if (!times[n].empty()) item.value = times[n].c_str();
+        item.actionValue = static_cast<int16_t>(n);
+        listItems.push_back(item);
+      }
+      if (!count) {
+        labels[0] = mentionsOnce ? "No mentions yet" : "Checking";
+        subtitles[0] = !mentionStatus.empty() ? mentionStatus
+                       : sweep.read < sweep.total
+                           ? "Looking through channels: " + std::to_string(sweep.read) + " of " +
+                                 std::to_string(sweep.total)
+                           : "Tags and replies to you, from every channel the bot can read";
+        fui::ListItem item;
+        item.label = labels[0].c_str();
+        item.subtitle = subtitles[0].c_str();
+        listItems.push_back(item);
+      }
+      props.subtitleText.maxLines = 5;
+    } else {
+      labels.reserve(messages.size());
+      for (const auto& m : messages) {
+        const std::string when = clock(m.at);
+        labels.push_back(when.empty() ? m.author : m.author + "  ·  " + when);
+      }
+      listItems.reserve(messages.size() + 1);
+      for (size_t n = 0; n < messages.size(); ++n) {
+        fui::ListItem item;
+        item.label = labels[n].c_str();
+        item.subtitle = messages[n].text.empty() ? nullptr : messages[n].text.c_str();
+        item.actionValue = static_cast<int16_t>(n);
+        listItems.push_back(item);
+      }
+      fui::ListItem write;
+      write.label = configured ? "Write a message" : "Not set up";
+      write.subtitle = status.c_str();
+      write.value = configured ? "+" : nullptr;
+      write.actionValue = static_cast<int16_t>(messages.size());
+      listItems.push_back(write);
+    }
+  }
   props.items = listItems.data();
   props.count = static_cast<uint16_t>(listItems.size());
   props.action = ACTION_ROW;
@@ -269,7 +558,7 @@ void DiscordActivity::buildScreen(UiScreen& screen) {
 
 void DiscordActivity::drawFooter() {
   const bool browsing = state == State::BROWSING;
-  const auto labels = mappedInput.mapLabels(tr(STR_BACK), browsing ? tr(STR_SELECT) : "",
+  const auto labels = mappedInput.mapLabels(tr(STR_BACK), browsing && view != View::Mention ? tr(STR_SELECT) : "",
                                             browsing ? tr(STR_DIR_UP) : "", browsing ? tr(STR_DIR_DOWN) : "");
   GUI.drawButtonHints(renderer, labels.btn1, labels.btn2, labels.btn3, labels.btn4);
 }

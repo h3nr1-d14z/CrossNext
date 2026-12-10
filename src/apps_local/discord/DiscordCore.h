@@ -26,6 +26,21 @@ struct Message {
   bool bot = false;
 };
 
+// A message anywhere in the server that tagged the user or answered them,
+// with the message it answers when it is a reply.
+struct Mention {
+  std::string id, channel, author, text;
+  std::string parentAuthor, parentText;  // both empty when it answers nothing
+  bool reply = false;                    // answers the user, rather than a tag
+  bool hasParent = false;
+  int64_t at = 0;
+};
+constexpr size_t kKeepMentions = 100;
+
+struct Sweep {
+  int read = 0, total = 0;  // channels the relay has looked at so far
+};
+
 inline bool idOk(const std::string& id) {
   if (id.size() < 17 || id.size() > 20) return false;
   for (const char c : id)
@@ -65,14 +80,33 @@ inline int64_t parseTime(const char* text) {
   return days * 86400 + h * 3600 + mi * 60 + s;
 }
 
-// Keeps printable text and line breaks, and at most `max` code points.
+// Keeps printable text and line breaks, and at most `max` code points. Emoji
+// go: the reader's fonts have none (4-byte sequences, joiners, variation marks).
 inline std::string clean(const char* text, size_t max) {
   std::string out;
   size_t points = 0;
-  for (const unsigned char* p = reinterpret_cast<const unsigned char*>(text ? text : ""); *p; ++p) {
-    if ((*p < 0x20 && *p != '\n') || *p == 0x7f) continue;
-    if ((*p & 0xc0) != 0x80 && ++points > max) break;
-    out += static_cast<char>(*p);
+  const unsigned char* p = reinterpret_cast<const unsigned char*>(text ? text : "");
+  while (*p) {
+    const size_t want = *p < 0x80 ? 1 : (*p & 0xe0) == 0xc0 ? 2 : (*p & 0xf0) == 0xe0 ? 3 : (*p & 0xf8) == 0xf0 ? 4 : 0;
+    size_t len = want ? want : 1;
+    for (size_t n = 1; n < len; ++n)
+      if ((p[n] & 0xc0) != 0x80) len = n;  // a broken sequence is dropped whole
+    const bool control =
+        len != want || (len == 1 && ((*p < 0x20 && *p != '\n') || *p == 0x7f));
+    const bool emoji = len == 4 || (len == 3 && ((p[0] == 0xef && p[1] == 0xb8 && p[2] == 0x8f) ||   // U+FE0F
+                                                 (p[0] == 0xe2 && p[1] == 0x83 && p[2] == 0xa3) ||   // U+20E3
+                                                 (p[0] == 0xe2 && p[1] == 0x80 && p[2] == 0x8d) ||  // U+200D
+                                                 // U+2300-23FF, U+2600-27BF, U+2B00-2BFF: clocks, signs, dingbats
+                                                 (p[0] == 0xe2 && ((p[1] >= 0x8c && p[1] <= 0x8f) ||
+                                                                   (p[1] >= 0x98 && p[1] <= 0x9e) ||
+                                                                   (p[1] >= 0xac && p[1] <= 0xaf)))));
+    // One line break at a time: the list draws an empty line as a missing glyph.
+    const bool blank = *p == '\n' && (out.empty() || out.back() == '\n');
+    if (!control && !emoji && !blank) {
+      if (++points > max) break;
+      out.append(reinterpret_cast<const char*>(p), len);
+    }
+    p += len;
   }
   return out;
 }
@@ -97,6 +131,37 @@ inline int merge(const std::string& body, std::vector<Message>& held, std::strin
   if (held.size() > kKeep) held.erase(held.begin(), held.end() - kKeep);
   const std::string top = doc["latestId"] | "";
   if (idOk(top) && (latest.empty() || newer(top, latest))) latest = top;
+  return added;
+}
+
+// Adds what GET /v1/mentions answered, oldest first, without repeats. Returns
+// the number of new mentions, or -1 when the answer is not the contract's shape.
+inline int mergeMentions(const std::string& body, std::vector<Mention>& held, std::string& latest, Sweep& sweep) {
+  JsonDocument doc;
+  if (deserializeJson(doc, body) || !doc["mentions"].is<JsonArrayConst>()) return -1;
+  int added = 0;
+  for (JsonVariantConst m : doc["mentions"].as<JsonArrayConst>()) {
+    Mention one;
+    one.id = m["id"] | "";
+    if (!idOk(one.id) || (!held.empty() && !newer(one.id, held.back().id))) continue;
+    one.channel = clean(m["channel"] | "", 64);
+    one.author = clean(m["author"] | "?", 64);
+    one.text = clean(m["text"] | "", kMaxText);
+    one.reply = std::string(m["why"] | "") == "reply";
+    one.at = parseTime(m["createdAt"] | "");
+    if (m["parent"].is<JsonObjectConst>()) {
+      one.hasParent = true;
+      one.parentAuthor = clean(m["parent"]["author"] | "", 64);
+      one.parentText = clean(m["parent"]["text"] | "", kMaxText);
+    }
+    held.push_back(std::move(one));
+    ++added;
+  }
+  if (held.size() > kKeepMentions) held.erase(held.begin(), held.end() - kKeepMentions);
+  const std::string top = doc["latestId"] | "";
+  if (idOk(top) && (latest.empty() || newer(top, latest))) latest = top;
+  sweep.read = doc["scanned"]["read"] | sweep.read;
+  sweep.total = doc["scanned"]["total"] | sweep.total;
   return added;
 }
 
