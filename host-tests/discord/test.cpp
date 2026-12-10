@@ -34,12 +34,12 @@ int main() {
   CHECK(merge(first, held, latest) == 0);  // a repeat adds nothing
   CHECK(merge(R"({"messages":[],"latestId":"100000000000000002"})", held, latest) == 0);
   CHECK(merge(R"({"error":{"code":"RATE_LIMITED"}})", held, latest) == -1);
-  for (int n = 0; n < 50; ++n) {
+  for (int n = 0; n < 70; ++n) {
     char body[160];
     std::snprintf(body, sizeof(body), R"({"messages":[{"id":"2000000000000000%02d","author":"x","text":"t"}],"latestId":"2000000000000000%02d"})", n, n);
     CHECK(merge(body, held, latest) == 1);
   }
-  CHECK(held.size() == kKeep && held.back().id == "200000000000000049" && latest == held.back().id);
+  CHECK(held.size() == kKeep && held.back().id == "200000000000000069" && latest == held.back().id);
 
   CHECK(errorCode(429, R"({"error":{"code":"RATE_LIMITED","message":"x"}})") == "RATE_LIMITED");
   CHECK(errorCode(0, "") == "NO_CONNECTION" && errorCode(500, "<html>") == "HTTP_500");

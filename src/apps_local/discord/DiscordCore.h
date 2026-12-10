@@ -11,7 +11,7 @@
 // a device key in /discord.json. Everything that comes back is shown, never acted on.
 namespace discord {
 constexpr const char* kConfig = "/discord.json";
-constexpr size_t kKeep = 40;       // messages held in memory
+constexpr size_t kKeep = 60;       // messages held in memory
 constexpr size_t kMaxText = 500;   // as the relay promises
 constexpr size_t kMaxSend = 1900;  // the relay's limit
 

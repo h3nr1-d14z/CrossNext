@@ -30,7 +30,7 @@
 namespace fui = freeink::ui;
 
 namespace {
-constexpr size_t kMaxAnswer = 48 * 1024;
+constexpr size_t kMaxAnswer = 96 * 1024;  // 50 messages of 500 characters
 constexpr unsigned long kReadGapMs = 16000;  // the relay takes one read every 15 seconds
 
 bool powerPressed() {
@@ -123,7 +123,7 @@ int DiscordActivity::request(const char* method, const std::string& path, const 
 }
 
 void DiscordActivity::poll() {
-  std::string path = "/v1/messages?limit=20", answer;
+  std::string path = "/v1/messages?limit=50", answer;
   if (!latest.empty()) path += "&after=" + latest;
   lastRead = millis();
   nextPoll = lastRead + config.poll * 1000UL;
