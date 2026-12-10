@@ -16,10 +16,11 @@ class DiscordActivity final : public CatalogActivity {
   void onEnter() override;
 
  private:
-  enum class View : uint8_t { Home, Channel, Mentions, Mention, Channels };
-  static constexpr int kHomeMentions = 0, kHomeChannel = 1, kHomeChannels = 2;
+  // Opens on the mentions; their first row leads to the channels.
+  enum class View : uint8_t { Mentions, Mention, Channels, Channel };
+  static constexpr freeink::ui::ActionId ACTION_REPLY = ACTION_USER + 2;
 
-  View view = View::Home;
+  View view = View::Mentions;
   discord::Config config;
   bool configured = false;
   std::vector<discord::Message> messages;
@@ -39,6 +40,7 @@ class DiscordActivity final : public CatalogActivity {
   std::vector<std::string> subtitles, times;
   std::string channelName;  // the open channel, as the relay names it
   std::string homeName;
+  std::string replyLabel;
   std::string channelId;    // the open channel; empty for home
   std::vector<discord::Channel> channels;
   bool channelsOnce = false;
@@ -51,6 +53,7 @@ class DiscordActivity final : public CatalogActivity {
   int unseen() const;
   const discord::Mention& mentionAt(int row) const { return mentions[mentions.size() - 1 - row]; }
   void buildMention(UiScreen& screen);
+  static void onReplyEvent(const freeink::ui::ActionEvent&, void* user);
 
   int request(const char* method, const std::string& path, const std::string& body, std::string& answer);
   void poll();

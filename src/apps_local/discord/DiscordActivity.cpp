@@ -97,6 +97,8 @@ std::unique_ptr<Activity> DiscordActivity::create(GfxRenderer& renderer, MappedI
 
 void DiscordActivity::onEnter() {
   CatalogActivity::onEnter();
+  app.on(ACTION_REPLY, &DiscordActivity::onReplyEvent, this);
+  view = View::Mentions;
   std::string text;
   configured = Storage.exists(discord::kConfig) &&
                Storage.readFileToString("DISCORD", discord::kConfig, 4096, text) && discord::parseConfig(text, config);
@@ -110,6 +112,7 @@ void DiscordActivity::onEnter() {
     seen = seen.substr(0, seen.find_first_of("\r\n"));
     if (discord::idOk(seen)) seenId = seen;
   }
+  seenAtOpen = seenId;  // what is newer stays marked while the app is open
   status = "Connecting";
   show(false);
   checkAndConnectWifi();
@@ -215,7 +218,7 @@ void DiscordActivity::fetchMentions() {
     LOG_ERR("DISCORD", "mentions failed: %d %s", code, next.c_str());
   }
   const bool swept = before.read != sweep.read || before.total != sweep.total;
-  const bool repaint = added > 0 || next != mentionStatus || state != State::BROWSING || (swept && view == View::Home);
+  const bool repaint = added > 0 || next != mentionStatus || state != State::BROWSING || (swept && view == View::Mentions);
   mentionStatus = next;
   if (view == View::Mentions || view == View::Mention) markSeen();
   if (!repaint || view == View::Channel || view == View::Mention) {
@@ -223,7 +226,8 @@ void DiscordActivity::fetchMentions() {
     return;
   }
   // New ones go on top: keep the row the user was on.
-  const int select = view == View::Mentions ? static_cast<int>(nav.selected) + added : static_cast<int>(nav.selected);
+  const int selected = static_cast<int>(nav.selected);
+  const int select = view == View::Mentions && selected > 0 ? selected + added : selected;
   open(view, select);
 }
 
@@ -341,11 +345,7 @@ void DiscordActivity::markSeen() {
 }
 
 void DiscordActivity::open(const View next, const int select) {
-  if (next == View::Mentions && view != View::Mentions && view != View::Mention) {
-    // The rows new now stay marked while the list is open.
-    seenAtOpen = seenId;
-    markSeen();
-  }
+  if (next == View::Mentions) markSeen();
   {
     RenderLock lock(*this);
     closeRouting();
@@ -367,7 +367,8 @@ void DiscordActivity::step(const int by) {
 
 int DiscordActivity::unseen() const {
   int count = 0;
-  for (auto it = mentions.rbegin(); it != mentions.rend() && (seenId.empty() || discord::newer(it->id, seenId)); ++it)
+  // Against what was seen when the app opened: the list marks those rows NEW.
+  for (auto it = mentions.rbegin(); it != mentions.rend() && (seenAtOpen.empty() || discord::newer(it->id, seenAtOpen)); ++it)
     ++count;
   return count;
 }
@@ -418,14 +419,12 @@ bool DiscordActivity::handleCustomInput() {
 int DiscordActivity::listCount() const {
   if (state != State::BROWSING) return 0;
   switch (view) {
-    case View::Home:
-      return 3;
     case View::Channels:
       return std::max<int>(1, static_cast<int>(channels.size()));
     case View::Channel:
       return static_cast<int>(messages.size()) + 1;
     case View::Mentions:
-      return std::max<int>(1, static_cast<int>(mentions.size()));
+      return 1 + std::max<int>(1, static_cast<int>(mentions.size()));
     case View::Mention:
       return 0;
   }
@@ -436,14 +435,7 @@ void DiscordActivity::activateIndex(const int index) {
   if (state != State::BROWSING || index < 0 || index >= listCount()) return;
   app.clearTapFlash();
   if (!configured) return;
-  if (view == View::Home) {
-    if (index == kHomeMentions) return open(View::Mentions, 0);
-    if (index == kHomeChannel) return openChannel("", homeName);
-    if (!wifiConnected()) return checkAndConnectWifi();
-    beginLoading();
-    fetchChannels();
-    return open(View::Channels, 0);
-  }
+
   if (view == View::Channels) {
     if (index >= static_cast<int>(channels.size())) return;
     shownChannel = index;
@@ -451,8 +443,14 @@ void DiscordActivity::activateIndex(const int index) {
     return openChannel(c.home ? "" : c.id, c.name);
   }
   if (view == View::Mentions) {
-    if (index >= static_cast<int>(mentions.size())) return;
-    shownMention = index;
+    if (index == 0) {
+      if (!wifiConnected()) return checkAndConnectWifi();
+      beginLoading();
+      fetchChannels();
+      return open(View::Channels, 0);
+    }
+    if (index - 1 >= static_cast<int>(mentions.size())) return;
+    shownMention = index - 1;
     return open(View::Mention, 0);
   }
   if (view != View::Channel || index != static_cast<int>(messages.size())) return;
@@ -463,16 +461,14 @@ void DiscordActivity::activateIndex(const int index) {
 void DiscordActivity::onBackButton() {
   if (state != State::BROWSING) return show(false);
   switch (view) {
-    case View::Home:
+    case View::Mentions:
       return shelf::leave(renderer, mappedInput);
     case View::Channel:
-      return channelId.empty() && !channelsOnce ? open(View::Home, kHomeChannel) : open(View::Channels, shownChannel);
+      return open(View::Channels, shownChannel);
     case View::Channels:
-      return open(View::Home, kHomeChannels);
-    case View::Mentions:
-      return open(View::Home, kHomeMentions);
+      return open(View::Mentions, 0);
     case View::Mention:
-      return open(View::Mentions, shownMention);
+      return open(View::Mentions, shownMention + 1);
   }
 }
 
@@ -481,7 +477,14 @@ void DiscordActivity::buildMention(UiScreen& screen) {
   const auto& m = mentionAt(shownMention);
   const fui::Rect body = screen.body();
   auto& target = screen.target();
-  const int left = body.x + 4, width = body.width - 8, bottom = body.bottom() - 4;
+  constexpr int kButton = 60;
+  const int left = body.x + 4, width = body.width - 8, bottom = body.bottom() - kButton - 14;
+  // The reply button, always at the bottom: one tap from reading to answering.
+  fui::ButtonProps answer;
+  replyLabel = "Reply to " + m.author;
+  answer.label = replyLabel.c_str();
+  answer.action = ACTION_REPLY;
+  screen.button(answer, fui::makeRect(left, body.bottom() - kButton - 4, width, kButton));
   int y = body.y + 10;
 
   const std::string when = clock(m.at);
@@ -526,12 +529,24 @@ void DiscordActivity::buildMention(UiScreen& screen) {
   drawWrapped(target, fui::makeRect(left, y, width, bottom - y), m.text, text);
 }
 
+void DiscordActivity::onReplyEvent(const freeink::ui::ActionEvent&, void* user) {
+  auto* self = static_cast<DiscordActivity*>(user);
+  if (self->view != View::Mention || self->state != State::BROWSING) return;
+  self->app.clearTapFlash();
+  if (!self->wifiConnected()) return self->checkAndConnectWifi();
+  self->reply();
+}
+
 void DiscordActivity::buildScreen(UiScreen& screen) {
   pixelui::FontScope fonts(uiTarget, renderer, true);
   char title[48] = "Discord";
   if (view == View::Channel && configured)
     std::snprintf(title, sizeof(title), "%s", channelName.empty() ? config.title.c_str() : ("#" + channelName).c_str());
-  if (view == View::Mentions) std::snprintf(title, sizeof(title), "Mentions");
+  if (view == View::Mentions) {
+    const int fresh = unseen();
+    if (fresh) std::snprintf(title, sizeof(title), "Mentions  (%d new)", fresh);
+    else std::snprintf(title, sizeof(title), "Mentions");
+  }
   if (view == View::Channels) std::snprintf(title, sizeof(title), "Channels");
   if (view == View::Mention)
     std::snprintf(title, sizeof(title), "%d of %d", shownMention + 1, static_cast<int>(mentions.size()));
@@ -549,37 +564,7 @@ void DiscordActivity::buildScreen(UiScreen& screen) {
   if (listItems.empty()) {
     labels.clear();
     subtitles.clear();
-    if (view == View::Home) {
-      labels.resize(3);
-      subtitles.resize(3);
-      const int fresh = unseen();
-      labels[0] = fresh ? "Mentions  (" + std::to_string(fresh) + " new)" : "Mentions";
-      if (!mentionsOnce) {
-        subtitles[0] = mentionStatus;
-      } else if (mentions.empty()) {
-        subtitles[0] = "None yet";
-      } else {
-        const auto& last = mentions.back();
-        subtitles[0] = last.author + " in #" + last.channel + "  ·  " + clock(last.at);
-      }
-      if (sweep.total > 0 && sweep.read < sweep.total)
-        subtitles[0] += "\nLooking through channels: " + std::to_string(sweep.read) + " of " + std::to_string(sweep.total);
-      labels[1] = !configured ? "Not set up" : homeName.empty() ? config.title : "#" + homeName;
-      subtitles[1] = messages.empty() || !channelId.empty()
-                         ? "Read and write"
-                         : messages.back().author + ": " + firstLine(messages.back().text, 60);
-      labels[2] = "Other channels";
-      subtitles[2] = channelId.empty() ? "Every channel the bot can read, busiest first"
-                                       : "Open now: #" + channelName;
-      for (int n = 0; n < 3; ++n) {
-        fui::ListItem item;
-        item.label = labels[n].c_str();
-        item.subtitle = subtitles[n].c_str();
-        item.value = ">";
-        item.actionValue = static_cast<int16_t>(n);
-        listItems.push_back(item);
-      }
-    } else if (view == View::Channels) {
+    if (view == View::Channels) {
       const int count = static_cast<int>(channels.size());
       labels.assign(std::max(1, count), std::string());
       times.assign(std::max(1, count), std::string());
@@ -601,39 +586,56 @@ void DiscordActivity::buildScreen(UiScreen& screen) {
       }
     } else if (view == View::Mentions) {
       const int count = static_cast<int>(mentions.size());
-      labels.resize(std::max(1, count));
-      subtitles.resize(std::max(1, count));
-      times.assign(std::max(1, count), std::string());
+      // Row 0 leads to the channels; the mentions follow, newest first.
+      labels.assign(1 + std::max(1, count), std::string());
+      subtitles.assign(1 + std::max(1, count), std::string());
+      times.assign(1 + std::max(1, count), std::string());
+      labels[0] = "Channels";
+      subtitles[0] = (homeName.empty() ? config.title : "#" + homeName) + " and every channel the bot can read";
+      if (sweep.total > 0 && sweep.read < sweep.total)
+        subtitles[0] += "\nLooking for mentions: " + std::to_string(sweep.read) + " of " + std::to_string(sweep.total);
+      {
+        fui::ListItem item;
+        item.label = labels[0].c_str();
+        item.subtitle = subtitles[0].c_str();
+        item.value = ">";
+        item.actionValue = 0;
+        listItems.push_back(item);
+      }
       for (int n = 0; n < count; ++n) {
         const auto& m = mentionAt(n);
-        labels[n] = m.author + "  ·  #" + m.channel;
-        if (seenAtOpen.empty() || discord::newer(m.id, seenAtOpen)) labels[n] = "NEW  " + labels[n];
-        times[n] = shortClock(m.at);
-        std::string& sub = subtitles[n];
+        labels[n + 1] = m.author + "  ·  #" + m.channel;
+        if (seenAtOpen.empty() || discord::newer(m.id, seenAtOpen)) labels[n + 1] = "NEW  " + labels[n + 1];
+        times[n + 1] = shortClock(m.at);
+        std::string& sub = subtitles[n + 1];
         if (m.hasParent)
           sub = "> " + (m.parentAuthor.empty() ? std::string("(not readable)")
                                                : m.parentAuthor + ": " + firstLine(m.parentText, 70)) +
                 "\n";
-        sub += m.text;
+        // A preview: one run of text, so a cut line never ends on a line break.
+        std::string flat = m.text;
+        std::replace(flat.begin(), flat.end(), '\n', ' ');
+        sub += flat;
       }
       for (int n = 0; n < count; ++n) {
         fui::ListItem item;
-        item.label = labels[n].c_str();
-        item.subtitle = subtitles[n].c_str();
-        if (!times[n].empty()) item.value = times[n].c_str();
-        item.actionValue = static_cast<int16_t>(n);
+        item.label = labels[n + 1].c_str();
+        item.subtitle = subtitles[n + 1].c_str();
+        if (!times[n + 1].empty()) item.value = times[n + 1].c_str();
+        item.actionValue = static_cast<int16_t>(n + 1);
         listItems.push_back(item);
       }
       if (!count) {
-        labels[0] = mentionsOnce ? "No mentions yet" : "Checking";
-        subtitles[0] = !mentionStatus.empty() ? mentionStatus
+        labels[1] = mentionsOnce ? "No mentions yet" : "Checking";
+        subtitles[1] = !mentionStatus.empty() ? mentionStatus
                        : sweep.read < sweep.total
                            ? "Looking through channels: " + std::to_string(sweep.read) + " of " +
                                  std::to_string(sweep.total)
                            : "Tags and replies to you, from every channel the bot can read";
         fui::ListItem item;
-        item.label = labels[0].c_str();
-        item.subtitle = subtitles[0].c_str();
+        item.label = labels[1].c_str();
+        item.subtitle = subtitles[1].c_str();
+        item.actionValue = 1;
         listItems.push_back(item);
       }
       props.subtitleText.maxLines = 5;

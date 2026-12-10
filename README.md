@@ -41,7 +41,7 @@ Firmware riêng cho máy đọc sách **Xteink X4 Pro**: gọn nhẹ, chỉ gi�
   Dòng có dấu ` = ` là mã bất kỳ: tên, rồi nội dung mã.
 
 **Discord**
-- **Mentions**: mọi tin tag bạn hoặc trả lời bạn, ở mọi kênh relay đọc được, kèm tin gốc mà nó trả lời. Tin mới được đánh dấu. Bấm OK để trả lời ngay tin đó
+- **Mentions**: mọi tin tag bạn hoặc trả lời bạn, ở mọi kênh relay đọc được, kèm tin gốc mà nó trả lời. Mở app là thấy ngay danh sách này; tin mới được đánh dấu, mở một tin là có nút Reply để trả lời ngay
 - **Other channels**: mọi kênh bot đọc được, kênh có tin mới nhất lên đầu; đọc và gửi tin ở kênh nào cũng được
 - Đọc và nhắn vào một kênh Discord qua relay riêng của bạn, gõ tiếng Việt bằng Telex. Tin mới được kiểm tra mỗi phút khi app đang mở
 - Cần file `/discord.json` trên thẻ nhớ: `{"url": "https://…", "key": "…", "title": "#kênh"}`
