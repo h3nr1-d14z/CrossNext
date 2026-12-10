@@ -167,6 +167,7 @@ int DiscordActivity::request(const char* method, const std::string& path, const 
 void DiscordActivity::poll() {
   std::string path = "/v1/messages?limit=50", answer;
   if (!latest.empty()) path += "&after=" + latest;
+  if (!channelId.empty()) path += "&channelId=" + channelId;
   lastRead = millis();
   nextPoll = lastRead + config.poll * 1000UL;
   const int code = request("GET", path, "", answer);
@@ -207,7 +208,8 @@ void DiscordActivity::fetchMentions() {
     mentionsOnce = true;
     JsonDocument doc;
     if (!deserializeJson(doc, answer) && doc["home"].is<const char*>())
-      channelName = discord::clean(doc["home"].as<const char*>(), 48);
+      homeName = discord::clean(doc["home"].as<const char*>(), 48);
+    if (channelId.empty() && channelName.empty()) channelName = homeName;
   } else {
     next = discord::errorCode(code, answer);
     LOG_ERR("DISCORD", "mentions failed: %d %s", code, next.c_str());
@@ -227,7 +229,9 @@ void DiscordActivity::fetchMentions() {
 
 void DiscordActivity::compose(const std::string& draft) {
   auto keyboard =
-      makeUniqueNoThrow<KeyboardEntryActivity>(renderer, mappedInput, "Message to " + config.title, draft, 600);
+      makeUniqueNoThrow<KeyboardEntryActivity>(renderer, mappedInput,
+                                               "Message to " + (channelName.empty() ? config.title : "#" + channelName),
+                                               draft, 600);
   if (!keyboard) {
     LOG_ERR("DISCORD", "OOM: keyboard");
     return;
@@ -238,7 +242,7 @@ void DiscordActivity::compose(const std::string& draft) {
     if (text.find_first_not_of(" \n") == std::string::npos) return show(true);
     beginLoading();
     std::string answer;
-    const int code = request("POST", "/v1/messages", discord::sendBody(text), answer);
+    const int code = request("POST", "/v1/messages", discord::sendBody(text, channelId), answer);
     if (code == 201) {
       status = "Sent";
       // The new message comes back with the next read.
@@ -251,6 +255,72 @@ void DiscordActivity::compose(const std::string& draft) {
       compose(text);  // the draft is kept
     }
   });
+}
+
+// A reply to the mention on screen, in its own channel, shown as a reply there.
+void DiscordActivity::reply(const std::string& draft) {
+  if (shownMention >= static_cast<int>(mentions.size())) return;
+  const discord::Mention target = mentionAt(shownMention);
+  if (target.channelId.empty()) {
+    mentionStatus = "This one came before replies: open its channel instead";
+    return open(View::Mention, 0);
+  }
+  auto keyboard =
+      makeUniqueNoThrow<KeyboardEntryActivity>(renderer, mappedInput, "Reply to " + target.author, draft, 600);
+  if (!keyboard) {
+    LOG_ERR("DISCORD", "OOM: keyboard");
+    return;
+  }
+  startActivityForResult(std::move(keyboard), [this, target](const ActivityResult& result) {
+    if (result.isCancelled) return open(View::Mention, 0);
+    const std::string text = discord::clean(std::get<KeyboardResult>(result.data).text.c_str(), discord::kMaxSend);
+    if (text.find_first_not_of(" \n") == std::string::npos) return open(View::Mention, 0);
+    beginLoading();
+    std::string answer;
+    const int code = request("POST", "/v1/messages", discord::sendBody(text, target.channelId, target.id), answer);
+    if (code == 201) {
+      mentionStatus = "Replied in #" + target.channel;
+      open(View::Mention, 0);
+    } else {
+      mentionStatus = discord::errorCode(code, answer) + ": not sent";
+      LOG_ERR("DISCORD", "reply failed: %d %s", code, mentionStatus.c_str());
+      open(View::Mention, 0);
+      reply(text);  // the draft is kept
+    }
+  });
+}
+
+void DiscordActivity::fetchChannels() {
+  std::string answer;
+  const int code = request("GET", "/v1/channels", "", answer);
+  if (code == 200 && discord::parseChannels(answer, channels)) {
+    channelsOnce = true;
+    for (auto& c : channels)
+      if (c.home && c.name.empty()) c.name = homeName.empty() ? config.title : homeName;
+  } else {
+    status = discord::errorCode(code, answer);
+    LOG_ERR("DISCORD", "channels failed: %d %s", code, status.c_str());
+  }
+}
+
+void DiscordActivity::openChannel(const std::string& id, const std::string& name) {
+  if (id != channelId) {
+    channelId = id;
+    messages.clear();
+    latest.clear();
+    readOnce = false;
+    status.clear();
+  }
+  channelName = name;
+  open(View::Channel, 0);
+  show(true);
+  if (!readOnce && wifiConnected()) {
+    // The relay takes one read every 3 seconds across channels.
+    if (millis() - lastRead < 3200) delay(3200 - (millis() - lastRead));
+    beginLoading();
+    poll();
+    if (state != State::BROWSING) show(true);
+  }
 }
 
 void DiscordActivity::show(const bool toBottom) {
@@ -322,6 +392,14 @@ bool DiscordActivity::handleCustomInput() {
       fetchMentions();
   }
   if (view == View::Mention && state == State::BROWSING) {
+    if (mappedInput.wasReleased(MappedInputManager::Button::Confirm)) {
+      if (!wifiConnected()) {
+        checkAndConnectWifi();
+        return true;
+      }
+      reply();
+      return true;
+    }
     const auto swipe = mappedInput.wasSwipe();
     if (swipe == MappedInputManager::SwipeDir::Left || mappedInput.wasPressed(MappedInputManager::Button::NavNext)) {
       step(1);
@@ -341,7 +419,9 @@ int DiscordActivity::listCount() const {
   if (state != State::BROWSING) return 0;
   switch (view) {
     case View::Home:
-      return 2;
+      return 3;
+    case View::Channels:
+      return std::max<int>(1, static_cast<int>(channels.size()));
     case View::Channel:
       return static_cast<int>(messages.size()) + 1;
     case View::Mentions:
@@ -358,14 +438,17 @@ void DiscordActivity::activateIndex(const int index) {
   if (!configured) return;
   if (view == View::Home) {
     if (index == kHomeMentions) return open(View::Mentions, 0);
-    open(View::Channel, 0);
-    show(true);
-    if (!readOnce && wifiConnected()) {
-      beginLoading();
-      poll();
-      if (state != State::BROWSING) show(true);
-    }
-    return;
+    if (index == kHomeChannel) return openChannel("", homeName);
+    if (!wifiConnected()) return checkAndConnectWifi();
+    beginLoading();
+    fetchChannels();
+    return open(View::Channels, 0);
+  }
+  if (view == View::Channels) {
+    if (index >= static_cast<int>(channels.size())) return;
+    shownChannel = index;
+    const auto& c = channels[index];
+    return openChannel(c.home ? "" : c.id, c.name);
   }
   if (view == View::Mentions) {
     if (index >= static_cast<int>(mentions.size())) return;
@@ -383,7 +466,9 @@ void DiscordActivity::onBackButton() {
     case View::Home:
       return shelf::leave(renderer, mappedInput);
     case View::Channel:
-      return open(View::Home, kHomeChannel);
+      return channelId.empty() && !channelsOnce ? open(View::Home, kHomeChannel) : open(View::Channels, shownChannel);
+    case View::Channels:
+      return open(View::Home, kHomeChannels);
     case View::Mentions:
       return open(View::Home, kHomeMentions);
     case View::Mention:
@@ -401,6 +486,7 @@ void DiscordActivity::buildMention(UiScreen& screen) {
 
   const std::string when = clock(m.at);
   std::string where = "#" + m.channel + (when.empty() ? "" : "  ·  " + when);
+  if (!mentionStatus.empty() && mentionStatus != "Checking") where += "  ·  " + mentionStatus;
   fui::TextStyle small;
   small.font = pixelui::kSmall;
   small.maxLines = 1;
@@ -446,6 +532,7 @@ void DiscordActivity::buildScreen(UiScreen& screen) {
   if (view == View::Channel && configured)
     std::snprintf(title, sizeof(title), "%s", channelName.empty() ? config.title.c_str() : ("#" + channelName).c_str());
   if (view == View::Mentions) std::snprintf(title, sizeof(title), "Mentions");
+  if (view == View::Channels) std::snprintf(title, sizeof(title), "Channels");
   if (view == View::Mention)
     std::snprintf(title, sizeof(title), "%d of %d", shownMention + 1, static_cast<int>(mentions.size()));
   pluginui::header(screen, title, toybox::headerStatus(renderer));
@@ -463,8 +550,8 @@ void DiscordActivity::buildScreen(UiScreen& screen) {
     labels.clear();
     subtitles.clear();
     if (view == View::Home) {
-      labels.resize(2);
-      subtitles.resize(2);
+      labels.resize(3);
+      subtitles.resize(3);
       const int fresh = unseen();
       labels[0] = fresh ? "Mentions  (" + std::to_string(fresh) + " new)" : "Mentions";
       if (!mentionsOnce) {
@@ -477,14 +564,39 @@ void DiscordActivity::buildScreen(UiScreen& screen) {
       }
       if (sweep.total > 0 && sweep.read < sweep.total)
         subtitles[0] += "\nLooking through channels: " + std::to_string(sweep.read) + " of " + std::to_string(sweep.total);
-      labels[1] = !configured ? "Not set up" : channelName.empty() ? config.title : "#" + channelName;
-      subtitles[1] = messages.empty() ? "Read and write" : messages.back().author + ": " + firstLine(messages.back().text, 60);
-      for (int n = 0; n < 2; ++n) {
+      labels[1] = !configured ? "Not set up" : homeName.empty() ? config.title : "#" + homeName;
+      subtitles[1] = messages.empty() || !channelId.empty()
+                         ? "Read and write"
+                         : messages.back().author + ": " + firstLine(messages.back().text, 60);
+      labels[2] = "Other channels";
+      subtitles[2] = channelId.empty() ? "Every channel the bot can read, busiest first"
+                                       : "Open now: #" + channelName;
+      for (int n = 0; n < 3; ++n) {
         fui::ListItem item;
         item.label = labels[n].c_str();
         item.subtitle = subtitles[n].c_str();
         item.value = ">";
         item.actionValue = static_cast<int16_t>(n);
+        listItems.push_back(item);
+      }
+    } else if (view == View::Channels) {
+      const int count = static_cast<int>(channels.size());
+      labels.assign(std::max(1, count), std::string());
+      times.assign(std::max(1, count), std::string());
+      subtitles.clear();
+      for (int n = 0; n < count; ++n) {
+        labels[n] = "#" + channels[n].name + (channels[n].home ? "  (home)" : "");
+        times[n] = shortClock(channels[n].at);
+        fui::ListItem item;
+        item.label = labels[n].c_str();
+        if (!times[n].empty()) item.value = times[n].c_str();
+        item.actionValue = static_cast<int16_t>(n);
+        listItems.push_back(item);
+      }
+      if (!count) {
+        labels[0] = channelsOnce ? "No channels yet" : status.empty() ? "Checking" : status;
+        fui::ListItem item;
+        item.label = labels[0].c_str();
         listItems.push_back(item);
       }
     } else if (view == View::Mentions) {
@@ -558,7 +670,8 @@ void DiscordActivity::buildScreen(UiScreen& screen) {
 
 void DiscordActivity::drawFooter() {
   const bool browsing = state == State::BROWSING;
-  const auto labels = mappedInput.mapLabels(tr(STR_BACK), browsing && view != View::Mention ? tr(STR_SELECT) : "",
+  const char* confirm = !browsing ? "" : view == View::Mention ? "Reply" : tr(STR_SELECT);
+  const auto labels = mappedInput.mapLabels(tr(STR_BACK), confirm,
                                             browsing ? tr(STR_DIR_UP) : "", browsing ? tr(STR_DIR_DOWN) : "");
   GUI.drawButtonHints(renderer, labels.btn1, labels.btn2, labels.btn3, labels.btn4);
 }

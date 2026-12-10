@@ -8,7 +8,7 @@
 #include "activities/CatalogActivity.h"
 
 // Discord through the user's relay: where the user was tagged or answered,
-// anywhere in the server, and one channel to read and write.
+// anywhere in the server, with a reply in place; any channel to read and write.
 class DiscordActivity final : public CatalogActivity {
  public:
   static std::unique_ptr<Activity> create(GfxRenderer&, MappedInputManager&);
@@ -16,8 +16,8 @@ class DiscordActivity final : public CatalogActivity {
   void onEnter() override;
 
  private:
-  enum class View : uint8_t { Home, Channel, Mentions, Mention };
-  static constexpr int kHomeMentions = 0, kHomeChannel = 1;
+  enum class View : uint8_t { Home, Channel, Mentions, Mention, Channels };
+  static constexpr int kHomeMentions = 0, kHomeChannel = 1, kHomeChannels = 2;
 
   View view = View::Home;
   discord::Config config;
@@ -37,7 +37,12 @@ class DiscordActivity final : public CatalogActivity {
   bool mentionsOnce = false;
   int shownMention = 0;  // row in the list, 0 = newest
   std::vector<std::string> subtitles, times;
-  std::string channelName;  // as the relay names it
+  std::string channelName;  // the open channel, as the relay names it
+  std::string homeName;
+  std::string channelId;    // the open channel; empty for home
+  std::vector<discord::Channel> channels;
+  bool channelsOnce = false;
+  int shownChannel = 0;     // row of the open channel in the list
 
   void fetchMentions();
   void open(View next, int select);
@@ -50,6 +55,9 @@ class DiscordActivity final : public CatalogActivity {
   int request(const char* method, const std::string& path, const std::string& body, std::string& answer);
   void poll();
   void compose(const std::string& draft = {});
+  void reply(const std::string& draft = {});
+  void fetchChannels();
+  void openChannel(const std::string& id, const std::string& name);
   void show(bool toBottom);
 
   void startBrowse() override;

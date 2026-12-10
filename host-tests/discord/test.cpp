@@ -49,13 +49,13 @@ int main() {
   std::string top;
   Sweep sweep;
   const char* tagged = R"({"mentions":[
-    {"id":"300000000000000001","channel":"chung","author":"Lan","text":"@Hieu xem PR","why":"mention","createdAt":"2026-12-10T01:00:00Z","parent":{"author":"Minh","text":"PR #12"}},
-    {"id":"300000000000000002","channel":"chung","author":"Lan","text":"xong rồi","why":"reply","parent":{"author":"","text":""}},
+    {"id":"300000000000000001","channel":"chung","channelId":"555555555555555555","author":"Lan","text":"@Hieu xem PR","why":"mention","createdAt":"2026-12-10T01:00:00Z","parent":{"author":"Minh","text":"PR #12"}},
+    {"id":"300000000000000002","channel":"chung","channelId":"bad","author":"Lan","text":"xong rồi","why":"reply","parent":{"author":"","text":""}},
     {"id":"300000000000000003","channel":"x","author":"Lan","text":"no parent","why":"mention","parent":null}],
     "latestId":"300000000000000003","scanned":{"read":40,"total":576}})";
   CHECK(mergeMentions(tagged, seen, top, sweep) == 3);
   CHECK(seen[0].hasParent && seen[0].parentAuthor == "Minh" && seen[0].parentText == "PR #12" && !seen[0].reply);
-  CHECK(seen[0].at == 1796864400);
+  CHECK(seen[0].at == 1796864400 && seen[0].channelId == "555555555555555555" && seen[1].channelId.empty());
   CHECK(seen[1].reply && seen[1].hasParent && seen[1].parentText.empty());
   CHECK(!seen[2].hasParent && top == "300000000000000003" && sweep.read == 40 && sweep.total == 576);
   CHECK(mergeMentions(tagged, seen, top, sweep) == 0);
@@ -65,5 +65,13 @@ int main() {
   CHECK(errorCode(429, R"({"error":{"code":"RATE_LIMITED","message":"x"}})") == "RATE_LIMITED");
   CHECK(errorCode(0, "") == "NO_CONNECTION" && errorCode(500, "<html>") == "HTTP_500");
   CHECK(sendBody("Xin \"chào\"\n") == R"({"text":"Xin \"chào\"\n"})");
+  CHECK(sendBody("hi", "555555555555555555", "300000000000000001") ==
+        R"({"text":"hi","channelId":"555555555555555555","replyTo":"300000000000000001"})");
+  CHECK(sendBody("hi", "x", "") == R"({"text":"hi"})");
+  std::vector<Channel> list;
+  CHECK(parseChannels(R"({"channels":[{"id":"111111111111111111","name":null,"home":true},
+    {"id":"555555555555555555","name":"general","lastAt":"2026-12-10T01:00:00Z"},{"id":"nope","name":"x"}]})", list));
+  CHECK(list.size() == 2 && list[0].home && list[0].name.empty() && list[1].name == "general" && list[1].at == 1796864400);
+  CHECK(!parseChannels("<html>", list) && list.size() == 2);
   std::puts("discord ok");
 }

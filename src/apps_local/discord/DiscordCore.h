@@ -29,13 +29,21 @@ struct Message {
 // A message anywhere in the server that tagged the user or answered them,
 // with the message it answers when it is a reply.
 struct Mention {
-  std::string id, channel, author, text;
+  std::string id, channel, channelId, author, text;
   std::string parentAuthor, parentText;  // both empty when it answers nothing
   bool reply = false;                    // answers the user, rather than a tag
   bool hasParent = false;
   int64_t at = 0;
 };
 constexpr size_t kKeepMentions = 100;
+
+// A channel of the server the reader can open: home first, then the busiest.
+struct Channel {
+  std::string id, name;
+  int64_t at = 0;  // its newest message, 0 when unknown
+  bool home = false;
+};
+constexpr size_t kMaxChannels = 80;
 
 struct Sweep {
   int read = 0, total = 0;  // channels the relay has looked at so far
@@ -145,6 +153,8 @@ inline int mergeMentions(const std::string& body, std::vector<Mention>& held, st
     one.id = m["id"] | "";
     if (!idOk(one.id) || (!held.empty() && !newer(one.id, held.back().id))) continue;
     one.channel = clean(m["channel"] | "", 64);
+    one.channelId = m["channelId"] | "";
+    if (!idOk(one.channelId)) one.channelId.clear();
     one.author = clean(m["author"] | "?", 64);
     one.text = clean(m["text"] | "", kMaxText);
     one.reply = std::string(m["why"] | "") == "reply";
@@ -165,6 +175,23 @@ inline int mergeMentions(const std::string& body, std::vector<Mention>& held, st
   return added;
 }
 
+// Fills `out` from GET /v1/channels; false when the body is not that.
+inline bool parseChannels(const std::string& body, std::vector<Channel>& out) {
+  JsonDocument doc;
+  if (deserializeJson(doc, body) || !doc["channels"].is<JsonArrayConst>()) return false;
+  out.clear();
+  for (JsonVariantConst c : doc["channels"].as<JsonArrayConst>()) {
+    Channel one;
+    one.id = c["id"] | "";
+    if (!idOk(one.id) || out.size() >= kMaxChannels) continue;
+    one.name = clean(c["name"] | "", 48);
+    one.home = c["home"] | false;
+    one.at = parseTime(c["lastAt"] | "");
+    out.push_back(std::move(one));
+  }
+  return true;
+}
+
 // The relay's stable error code, or a stand-in from the HTTP status.
 inline std::string errorCode(int status, const std::string& body) {
   JsonDocument doc;
@@ -178,9 +205,13 @@ inline std::string errorCode(int status, const std::string& body) {
   return text;
 }
 
-inline std::string sendBody(const std::string& text) {
+// Empty `channelId` is the home channel; `replyTo` makes it a reply.
+inline std::string sendBody(const std::string& text, const std::string& channelId = {},
+                            const std::string& replyTo = {}) {
   JsonDocument doc;
   doc["text"] = text;
+  if (idOk(channelId)) doc["channelId"] = channelId;
+  if (idOk(replyTo)) doc["replyTo"] = replyTo;
   std::string out;
   serializeJson(doc, out);
   return out;
