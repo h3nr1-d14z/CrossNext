@@ -22,12 +22,37 @@
 #include <cstdlib>
 #else
 #include <SecureHttpClient.h>
+#include <esp_heap_caps.h>
 
 #include "apps_local/google/GoogleRoots.h"
 #include "RelayRoots.h"
 #endif
 
 namespace fui = freeink::ui;
+
+// Small blocks into PSRAM while the app is open. The held messages and
+// mentions are hundreds of short strings, each under the 4 KB line below which
+// malloc() keeps to internal RAM, and a TLS handshake every minute wants tens
+// of KB more of it. Internal RAM ran out and Wi-Fi's own small allocation on
+// waking the radio (phy_track_pll_init) aborted (1.18.1). What needs internal
+// or DMA memory asks for it by capability, so it is unaffected.
+static void smallBlocksToPsram(const bool on) {
+#if !defined(SIMULATOR)
+  heap_caps_malloc_extmem_enable(on ? 64 : CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL);
+#else
+  (void)on;
+#endif
+}
+
+static void logInternalRam(const char* when) {
+#if !defined(SIMULATOR)
+  LOG_INF("DISCORD", "%s: internal free %u, largest %u", when,
+          static_cast<unsigned>(heap_caps_get_free_size(MALLOC_CAP_INTERNAL)),
+          static_cast<unsigned>(heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL)));
+#else
+  (void)when;
+#endif
+}
 
 namespace {
 constexpr size_t kMaxAnswer = 96 * 1024;  // 50 messages of 500 characters
@@ -96,6 +121,7 @@ std::unique_ptr<Activity> DiscordActivity::create(GfxRenderer& renderer, MappedI
 }
 
 void DiscordActivity::onEnter() {
+  smallBlocksToPsram(true);
   CatalogActivity::onEnter();
   app.on(ACTION_REPLY, &DiscordActivity::onReplyEvent, this);
   view = View::Mentions;
@@ -116,6 +142,11 @@ void DiscordActivity::onEnter() {
   status = "Connecting";
   show(false);
   checkAndConnectWifi();
+}
+
+void DiscordActivity::onExit() {
+  CatalogActivity::onExit();
+  smallBlocksToPsram(false);
 }
 
 // The HTTP status, or 0 without an answer. Certificates are always checked.
@@ -174,6 +205,7 @@ void DiscordActivity::poll() {
   lastRead = millis();
   nextPoll = lastRead + config.poll * 1000UL;
   const int code = request("GET", path, "", answer);
+  logInternalRam("read");
   const bool atBottom = nav.selected >= listCount() - 1;
   int added = 0;
   std::string next;
@@ -204,6 +236,7 @@ void DiscordActivity::fetchMentions() {
   if (!mentionsLatest.empty()) path += "?after=" + mentionsLatest;
   nextMentions = millis() + config.poll * 1000UL;
   const int code = request("GET", path, "", answer);
+  logInternalRam("mentions");
   const discord::Sweep before = sweep;
   int added = 0;
   std::string next;

@@ -14,6 +14,7 @@ class DiscordActivity final : public CatalogActivity {
   static std::unique_ptr<Activity> create(GfxRenderer&, MappedInputManager&);
   DiscordActivity(GfxRenderer& renderer, MappedInputManager& input) : CatalogActivity("Discord", renderer, input) {}
   void onEnter() override;
+  void onExit() override;
 
  private:
   // Opens on the mentions; their first row leads to the channels.
