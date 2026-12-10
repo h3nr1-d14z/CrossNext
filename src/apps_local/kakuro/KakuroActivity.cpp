@@ -12,6 +12,7 @@
 #include "../../../lib/GfxRenderer/PaintClock.h"
 #include "../Shelf.h"
 #include "../sudoku/SudokuDigits.h"
+#include "KakuroDigits.h"
 #include "../ui/Dashboard.h"
 #include "../ui/FitText.h"
 #include "../ui/GamePanel.h"
@@ -152,7 +153,7 @@ void drawClue(toybox::Screen& s, const fui::Rect r, const int down, const int ac
   // A clue for the selected cell is drawn open: white with a frame.
   if (lit) {
     t.fill(r, dashboard::paper);
-    t.stroke(r.inset({2, 2, 2, 2}), black, 3);
+    t.stroke(r, black, 2);
   } else {
     t.fill(r, black);
   }
@@ -161,19 +162,22 @@ void drawClue(toybox::Screen& s, const fui::Rect r, const int down, const int ac
   t.line({int16_t(r.x + 2), int16_t(r.y + 2)}, {int16_t(r.right() - 3), int16_t(r.bottom() - 3)}, 2,
          fui::Paint::solid(ink));
   const int half = r.width / 2;
-  // One size for every clue, one digit or two: the face is 29 px tall.
-  const int scale = std::max(300, (half - 6) * 1024 / 29);
+  // Digits drawn at their own size, never scaled: 13, 18 or 24 px tall.
+  const numerals::Face& face = half < 26 ? kakurodigits::small : half < 34 ? kakurodigits::medium : kakurodigits::large;
+  // Wide enough for two digits; as tall as the digits, so they keep to the corner.
+  const int wide = half + 2, high = numerals::glyph('0', face)->height + 2;
   char value[4];
   if (across) {
     std::snprintf(value, sizeof(value), "%d", across);
-    const auto box = rect(r.x + half - 3, r.y + 3, half, half - 4);
-    numerals::draw(t, box, value, ink, sudokudigits::clue, scale);
+    // Pushed into the top right corner, away from the diagonal.
+    const auto box = rect(r.right() - 4 - wide, r.y + 4, wide, high);
+    numerals::draw(t, box, value, ink, face, 1024, true);
     if (acrossWrong) t.fill(rect(box.x + 4, box.y + box.height / 2, box.width - 8, 2), fui::Paint::solid(ink));
   }
   if (down) {
     std::snprintf(value, sizeof(value), "%d", down);
-    const auto box = rect(r.x + 3, r.y + half + 1, half, half - 4);
-    numerals::draw(t, box, value, ink, sudokudigits::clue, scale);
+    const auto box = rect(r.x + 4, r.bottom() - 4 - high, wide, high);
+    numerals::draw(t, box, value, ink, face, 1024);
     if (downWrong) t.fill(rect(box.x + 4, box.y + box.height / 2, box.width - 8, 2), fui::Paint::solid(ink));
   }
 }
