@@ -14,6 +14,8 @@
 #include <FreeInkUI.h>
 #include <FreeInkUIStroke.h>
 
+#include <cstring>
+
 // Only compile the adapter when the firmware actually provides GfxRenderer.
 // Without this guard, merely including this header (directly or transitively)
 // in an SDK app that has no GfxRenderer hard-fails the build. Apps that don't
@@ -320,7 +322,10 @@ class GfxRendererTarget final : public DrawTarget {
     // re-measures made every wrapped-capable label pay for wrapping it never
     // needed). Matters on e-paper list screens that rebuild every row per
     // repaint.
-    if (renderer.getTextWidth(fontId, text, epdStyle) <= rect.width) {
+    // A hard line break is no single line however short, and drawn as one it
+    // shows as a box: such text takes the wrap below when it may.
+    const bool hardBreak = maxLines > 1 && std::strchr(text, '\n') != nullptr;
+    if (!hardBreak && renderer.getTextWidth(fontId, text, epdStyle) <= rect.width) {
       drawAligned(text, rect.y + std::max(0, (rect.height - lh) / 2));
       return;
     }

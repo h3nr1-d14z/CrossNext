@@ -264,6 +264,25 @@ void DiscordActivity::fetchMentions() {
   open(view, select);
 }
 
+// "@La" offers "@Lan Anh": the relay turns the name into a real tag on send.
+void DiscordActivity::offerPeople(KeyboardEntryActivity& keyboard) {
+  if (!peopleAsked) {
+    peopleAsked = true;
+    std::string answer;
+    const int code = request("GET", "/v1/people", "", answer);
+    if (code != 200 || !discord::parsePeople(answer, people)) LOG_ERR("DISCORD", "people: %d", code);
+  }
+  if (people.empty()) return;
+  keyboard.setSuggester([this](const std::string& before) {
+    KeyboardEntryActivity::Suggestions offer;
+    const size_t at = discord::tagStart(before);
+    if (at == std::string::npos) return offer;
+    offer.start = at;
+    for (auto& name : discord::suggestPeople(people, before.substr(at + 1))) offer.words.push_back("@" + name);
+    return offer;
+  });
+}
+
 void DiscordActivity::compose(const std::string& draft) {
   auto keyboard =
       makeUniqueNoThrow<KeyboardEntryActivity>(renderer, mappedInput,
@@ -273,6 +292,7 @@ void DiscordActivity::compose(const std::string& draft) {
     LOG_ERR("DISCORD", "OOM: keyboard");
     return;
   }
+  offerPeople(*keyboard);
   startActivityForResult(std::move(keyboard), [this](const ActivityResult& result) {
     if (result.isCancelled) return show(true);
     const std::string text = discord::clean(std::get<KeyboardResult>(result.data).text.c_str(), discord::kMaxSend);
@@ -308,6 +328,7 @@ void DiscordActivity::reply(const std::string& draft) {
     LOG_ERR("DISCORD", "OOM: keyboard");
     return;
   }
+  offerPeople(*keyboard);
   startActivityForResult(std::move(keyboard), [this, target](const ActivityResult& result) {
     if (result.isCancelled) return open(View::Mention, 0);
     const std::string text = discord::clean(std::get<KeyboardResult>(result.data).text.c_str(), discord::kMaxSend);

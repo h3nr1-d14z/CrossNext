@@ -192,6 +192,61 @@ inline bool parseChannels(const std::string& body, std::vector<Channel>& out) {
   return true;
 }
 
+// People to tag, newest first, from GET /v1/people.
+constexpr size_t kMaxPeople = 300;
+inline bool parsePeople(const std::string& body, std::vector<std::string>& out) {
+  JsonDocument doc;
+  if (deserializeJson(doc, body) || !doc["people"].is<JsonArrayConst>()) return false;
+  out.clear();
+  for (JsonVariantConst p : doc["people"].as<JsonArrayConst>()) {
+    std::string name = clean(p | "", 48);
+    if (!name.empty() && out.size() < kMaxPeople) out.push_back(std::move(name));
+  }
+  return true;
+}
+
+// The "@na" being typed at the end of `before`: where its "@" is, or npos.
+// The "@" starts the text or follows a space, so "a@b.com" is no tag; a name
+// may hold spaces ("@Lan A"), up to 32 bytes after the "@".
+inline size_t tagStart(const std::string& before) {
+  const size_t at = before.rfind('@');
+  if (at == std::string::npos || before.size() - at > 33) return std::string::npos;
+  if (at > 0 && before[at - 1] != ' ' && before[at - 1] != '\n' && before[at - 1] != '(') return std::string::npos;
+  if (before.find('\n', at) != std::string::npos) return std::string::npos;
+  if (before.size() - at > 1 && before[at + 1] == ' ') return std::string::npos;
+  return at;
+}
+
+inline char lowerAscii(char c) { return c >= 'A' && c <= 'Z' ? char(c - 'A' + 'a') : c; }
+inline bool startsWithFold(const std::string& s, size_t from, const std::string& prefix) {
+  if (s.size() - from < prefix.size()) return false;
+  for (size_t i = 0; i < prefix.size(); i++)
+    if (lowerAscii(s[from + i]) != lowerAscii(prefix[i])) return false;
+  return true;
+}
+
+// Up to `most` names for what follows the "@": names that start with it
+// first, then names with a later word that does; each group newest first.
+inline std::vector<std::string> suggestPeople(const std::vector<std::string>& people, const std::string& typed,
+                                              size_t most = 3) {
+  std::vector<std::string> first, later;
+  for (const auto& name : people) {
+    if (startsWithFold(name, 0, typed)) {
+      if (first.size() < most) first.push_back(name);
+      continue;
+    }
+    for (size_t i = 1; i < name.size() && later.size() < most; i++)
+      if ((name[i - 1] == ' ' || name[i - 1] == '.' || name[i - 1] == '_') && startsWithFold(name, i, typed)) {
+        later.push_back(name);
+        break;
+      }
+    if (first.size() >= most) break;
+  }
+  for (auto& name : later)
+    if (first.size() < most) first.push_back(std::move(name));
+  return first;
+}
+
 // The relay's stable error code, or a stand-in from the HTTP status.
 inline std::string errorCode(int status, const std::string& body) {
   JsonDocument doc;

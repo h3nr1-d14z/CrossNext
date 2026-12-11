@@ -287,7 +287,27 @@ bool KeyboardEntryActivity::backspaceUtf8() {
   return true;
 }
 
+KeyboardEntryActivity::Suggestions KeyboardEntryActivity::suggestionsNow() const {
+  if (!suggester || cursorMode || !mappedInput.hasTouch() || inputType == InputType::Password) return {};
+  Suggestions offer = suggester(text.substr(0, cursorPos));
+  if (offer.start > cursorPos) return {};
+  if (offer.words.size() > MAX_SUGGESTIONS) offer.words.resize(MAX_SUGGESTIONS);
+  return offer;
+}
+
 bool KeyboardEntryActivity::activateValue(const int16_t value, const bool longPress) {
+  if (value <= SUGGESTION_KEY && value > SUGGESTION_KEY - MAX_SUGGESTIONS) {
+    const Suggestions offer = suggestionsNow();
+    const size_t index = static_cast<size_t>(SUGGESTION_KEY - value);
+    if (index >= offer.words.size()) return false;
+    const std::string word = offer.words[index] + " ";
+    const size_t replaced = cursorPos - offer.start;
+    if (maxLength && text.size() - replaced + word.size() > maxLength) return false;
+    text.replace(offer.start, replaced, word);
+    cursorPos = offer.start + word.size();
+    shifted = false;
+    return true;
+  }
   if (useLanguageKeyboard && !symbols && pinyin.available()) {
     if (value == -101 || value == -102) {
       const bool changed = pinyin.page(value == -101 ? -1 : 1);
@@ -837,8 +857,10 @@ void KeyboardEntryActivity::render(RenderLock&&) {
   const fui::KeyboardLayout& layout = currentLayout();
   const bool hasTouch = mappedInput.hasTouch();
   const int inputStartY = inputFieldTop();
+  // Offered words come with their own hit targets, so the keys are rebuilt.
+  const Suggestions offer = suggestionsNow();
   const bool stableKeys = hasTouch && kbRect.y > inputStartY && kbRect.y < pageHeight && !useLanguageKeyboard &&
-                          !cursorMode && !alternates.active();
+                          !cursorMode && !alternates.active() && offer.words.empty();
   const KeyLayer layer{stableKeys ? &layout : nullptr,
                        renderer.getOrientation(),
                        kbRect.x,
@@ -1079,8 +1101,14 @@ void KeyboardEntryActivity::render(RenderLock&&) {
   // Reserve cursor instructions even for an empty field; passwords need a second row.
   const int tipsTop = underlineBottom + (cursorMode ? (isPassword ? 2 : 1) * tipsLh : 0);
 
+  // One full-width row per word, stacked just above the keys.
+  const int offerRow = lineHeight + 16;
+  const int offerGap = 6;
+  const int offerCount = static_cast<int>(offer.words.size());
+  const int offerTop = kbRect.y - 10 - offerCount * offerRow - (offerCount - 1) * offerGap;
+  const bool offering = !offer.words.empty() && offerTop >= underlineBottom;
   if (hasTouch) {
-    if (kbRect.y - tipsTop >= 2 * tipsLh) drawTip(tr(STR_KEY_TOUCH_HINT), tipsTop + (kbRect.y - tipsTop - tipsLh) / 2);
+    if (!offering && kbRect.y - tipsTop >= 2 * tipsLh) drawTip(tr(STR_KEY_TOUCH_HINT), tipsTop + (kbRect.y - tipsTop - tipsLh) / 2);
   } else if (kbRect.y - tipsTop >= tipsHeight) {
     int y = tipsTop + (kbRect.y - tipsTop - tipsHeight) / 2;
     drawTip(tr(STR_KB_TIPS), y);
@@ -1172,6 +1200,18 @@ void KeyboardEntryActivity::render(RenderLock&&) {
   keyboardview::style(props, layer.shifted, layer.symbols || layer.urlPanel, layer.language);
   if (showLangKey) props.spaceLabel = layer.language == Language::VI ? "Tiếng Việt" : "English";
   fui::keyboard(frame, keysRect, props);
+  if (offering) {
+    const int x = content.x + effectiveMargin;
+    const int width = content.width - 2 * effectiveMargin;
+    for (int i = 0; i < offerCount; i++) {
+      const int y = offerTop + i * (offerRow + offerGap);
+      renderer.drawRect(x, y, width, offerRow, 2, true);
+      const std::string label = renderer.truncatedText(UI_12_FONT_ID, offer.words[i].c_str(), width - 24);
+      renderer.drawText(UI_12_FONT_ID, x + 12, y + (offerRow - lineHeight) / 2, label.c_str());
+      frame.hit(fui::makeRect(x, y, width, offerRow), ACTION_KEY, static_cast<int16_t>(SUGGESTION_KEY - i),
+                static_cast<uint16_t>(fui::InputTouch));
+    }
+  }
   const auto popupBounds = UITheme::getContentArea(renderer);
   alternates.draw(frame, fui::makeRect(popupBounds.x, popupBounds.y, popupBounds.width, popupBounds.height), ACTION_KEY,
                   fui::GfxRendererTarget::FONT_BODY);

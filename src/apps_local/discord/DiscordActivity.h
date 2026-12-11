@@ -44,6 +44,9 @@ class DiscordActivity final : public CatalogActivity {
   std::string replyLabel;
   std::string channelId;    // the open channel; empty for home
   std::vector<discord::Channel> channels;
+  // Names offered after "@" while typing, newest first; asked once per visit.
+  std::vector<std::string> people;
+  bool peopleAsked = false;
   bool channelsOnce = false;
   int shownChannel = 0;     // row of the open channel in the list
 
@@ -59,6 +62,7 @@ class DiscordActivity final : public CatalogActivity {
   int request(const char* method, const std::string& path, const std::string& body, std::string& answer);
   void poll();
   void compose(const std::string& draft = {});
+  void offerPeople(class KeyboardEntryActivity& keyboard);
   void reply(const std::string& draft = {});
   void fetchChannels();
   void openChannel(const std::string& id, const std::string& name);

@@ -73,5 +73,17 @@ int main() {
     {"id":"555555555555555555","name":"general","lastAt":"2026-12-10T01:00:00Z"},{"id":"nope","name":"x"}]})", list));
   CHECK(list.size() == 2 && list[0].home && list[0].name.empty() && list[1].name == "general" && list[1].at == 1796864400);
   CHECK(!parseChannels("<html>", list) && list.size() == 2);
+  std::vector<std::string> people;
+  CHECK(parsePeople(R"({"people":["Lan Anh","lan","Minh","h3nr1.d14z","",42]})", people));
+  CHECK(people.size() == 4 && people[0] == "Lan Anh");
+  CHECK(tagStart("hi @La") == 3 && tagStart("@") == 0 && tagStart("(@m") == 1);
+  CHECK(tagStart("a@b") == std::string::npos && tagStart("@ x") == std::string::npos);
+  CHECK(tagStart("@Lan Anh ơi bạn xem giúp mình cái này nhé") == std::string::npos);
+  CHECK(tagStart("@La\nok") == std::string::npos);
+  CHECK((suggestPeople(people, "la") == std::vector<std::string>{"Lan Anh", "lan"}));
+  CHECK((suggestPeople(people, "an") == std::vector<std::string>{"Lan Anh"}));
+  CHECK((suggestPeople(people, "d1") == std::vector<std::string>{"h3nr1.d14z"}));
+  CHECK((suggestPeople(people, "", 2) == std::vector<std::string>{"Lan Anh", "lan"}));
+  CHECK(suggestPeople(people, "zz").empty());
   std::puts("discord ok");
 }

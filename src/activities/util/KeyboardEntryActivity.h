@@ -5,8 +5,10 @@
 
 #include <atomic>
 #include <cstdint>
+#include <functional>
 #include <string>
 #include <utility>
+#include <vector>
 
 #include "../../apps_local/ui/KeyboardAlternates.h"
 #include "../../apps_local/ui/Telex.h"
@@ -33,6 +35,16 @@ class KeyboardEntryActivity : public Activity {
         maxLength(maxLength),
         inputType(inputType) {}
 
+  // Whole words offered above the keys for the one being typed, touch only:
+  // given the text before the cursor, where that word starts and up to three
+  // words to put in its place, each then followed by a space.
+  struct Suggestions {
+    size_t start = 0;
+    std::vector<std::string> words;
+  };
+  using Suggester = std::function<Suggestions(const std::string& before)>;
+  void setSuggester(Suggester offer) { suggester = std::move(offer); }
+
   void onEnter() override;
   void startOnNumbers() { startsOnNumbers = true; }
   void setCenteredText(bool centered) { centerInputText = centered; }
@@ -48,6 +60,10 @@ class KeyboardEntryActivity : public Activity {
   size_t maxLength;
   InputType inputType;
   bool passwordVisible = false;
+  Suggester suggester;
+  // Asked afresh where needed: loop() and render() run on different tasks,
+  // and both see the same text, so they agree without sharing a list.
+  Suggestions suggestionsNow() const;
 
   ButtonNavigator buttonNavigator;
 
@@ -202,4 +218,7 @@ class KeyboardEntryActivity : public Activity {
 
   // App-specific key id: toggles the URL snippet panel (URL fields only).
   static constexpr int16_t URL_PANEL_KEY = -3;
+  // Key ids of the offered words: SUGGESTION_KEY - i for word i.
+  static constexpr int16_t SUGGESTION_KEY = -300;
+  static constexpr int MAX_SUGGESTIONS = 3;
 };
