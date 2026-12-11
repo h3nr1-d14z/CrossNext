@@ -36,6 +36,7 @@ enum : fui::ActionId {
   // A number key, value 0 for Erase.
   ActionDigit = 17,
   ActionToggleOrder = 18,
+  ActionAutoNotes = 19,
 };
 
 enum class MenuRow : int { Settings = 0, HowTo, Count };

@@ -389,6 +389,31 @@ void testNoTapOnAnyCellIsEverDead() {
   }
 }
 
+void testAutoNotesFillThenClearAndKeepThePlayersMarks() {
+  sudoku::Workspace work;
+  uint32_t rng = 0x13572468u;
+  const sudoku::Puzzle puzzle = aPuzzle(sudoku::Level::Medium, rng, work);
+  sudoku::Game game;
+  sudoku::startGame(game, puzzle);
+  int mine = -1;
+  for (int cell = 0; cell < sudoku::kCells && mine < 0; ++cell)
+    if (!sudoku::isGiven(game, cell)) mine = cell;
+  game.note[mine] = sudoku::bitFor(puzzle.solution[mine]);
+  const int filled = sudoku::autoNotes(game);
+  check(filled == sudoku::emptyCount(game) - 1, "every other empty cell gets notes");
+  checkEq(game.note[mine], sudoku::bitFor(puzzle.solution[mine]), "the player's own notes are left alone");
+  bool exact = true, truthful = true;
+  for (int cell = 0; cell < sudoku::kCells; ++cell) {
+    if (sudoku::isGiven(game, cell) || cell == mine) continue;
+    exact = exact && game.note[cell] == static_cast<sudoku::Mask>(sudoku::kAllDigits & ~sudoku::takenAround(game, cell));
+    truthful = truthful && (game.note[cell] & sudoku::bitFor(puzzle.solution[cell])) != 0;
+  }
+  check(exact, "the notes are exactly what each cell can still take");
+  check(truthful, "the answer is always among them");
+  check(sudoku::autoNotes(game) == -sudoku::emptyCount(game), "a second press clears every note");
+  checkEq(game.note[mine], 0, "including the player's");
+}
+
 void testHoldPencilsAndRubsOut() {
   sudoku::Workspace work;
   uint32_t rng = 0x55667788u;
@@ -784,6 +809,7 @@ int main() {
   std::printf("Sudoku game\n");
   testNoTapOnAnyCellIsEverDead();
   testHoldPencilsAndRubsOut();
+  testAutoNotesFillThenClearAndKeepThePlayersMarks();
   testUndoWalksTheBoardBackExactly();
   testVisibleNotesHideWhatAPeerHasTaken();
   testClashesAreFoundAndSolvingIsRecognised();

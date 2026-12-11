@@ -316,10 +316,10 @@ void buildBoard(toybox::Screen& s, const BoardModel& m) {
     else
       dashboard::icon(s, rect(r.right() - 24, r.y + 5, 18, 18), extra_check_32, ink == fui::Color::White);
   }
-  const char* labels[] = {tr(STR_SDK_NOTES), tr(STR_SDK_UNDO), tr(STR_SDK_HINT)};
-  const fui::ActionId actions[] = {ActionNotes, ActionUndo, ActionHint};
-  const int gap = 6, w = (g.tools.width - 2 * gap) / 3;
-  for (int n = 0; n < 3; ++n) {
+  const char* labels[] = {tr(STR_SDK_NOTES), tr(STR_SDK_AUTO_NOTES), tr(STR_SDK_UNDO), tr(STR_SDK_HINT)};
+  const fui::ActionId actions[] = {ActionNotes, ActionAutoNotes, ActionUndo, ActionHint};
+  const int gap = 6, w = (g.tools.width - 3 * gap) / 4;
+  for (int n = 0; n < 4; ++n) {
     const auto r = rect(g.tools.x + n * (w + gap), g.tools.y, w, g.tools.height);
     const auto ink = key(r, actions[n], 0, n == 0 && m.notesMode);
     dashboard::hit(s, r, actions[n]);

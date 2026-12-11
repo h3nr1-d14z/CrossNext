@@ -118,22 +118,24 @@ void SudokuActivity::recordResult() {
 
 void SudokuActivity::loadPreferences() {
   showMatches = true;
-  numberFirst = false;
+  numberFirst = true;
 #if defined(ARDUINO_ARCH_ESP32) || defined(SIMULATOR)
   // Version 1 had no third byte.
   uint8_t bytes[3]{};
   HalFile file;
   if (!Storage.openFileForRead("SUDOKU", kPreferencesPath, file)) return;
   const int read = file.read(bytes, sizeof(bytes));
-  if (read < 2 || (bytes[0] != 1 && bytes[0] != 2)) return;
+  // Version 2 saved both choices on any change, so its "cell first" was rarely
+  // chosen: from version 3 on, number first is kept only when picked.
+  if (read < 2 || bytes[0] < 1 || bytes[0] > 3) return;
   showMatches = bytes[1] != 0;
-  numberFirst = bytes[0] == 2 && read == 3 && bytes[2] != 0;
+  if (bytes[0] == 3 && read == 3) numberFirst = bytes[2] != 0;
 #endif
 }
 
 bool SudokuActivity::savePreferences(const bool matches, const bool order) {
 #if defined(ARDUINO_ARCH_ESP32) || defined(SIMULATOR)
-  const uint8_t bytes[] = {2, static_cast<uint8_t>(matches), static_cast<uint8_t>(order)};
+  const uint8_t bytes[] = {3, static_cast<uint8_t>(matches), static_cast<uint8_t>(order)};
   HalFile file;
   if (!Storage.openFileForWrite("SUDOKU", kPreferencesPath, file) ||
       file.write(bytes, sizeof(bytes)) != sizeof(bytes)) {
@@ -178,6 +180,28 @@ void SudokuActivity::pressCell(const int cell) {
       eraseHeld = false;
     } else {
       apply(cell, eraseHeld ? 0 : game.armed);
+    }
+  }
+  requestUpdate();
+}
+
+void SudokuActivity::pencil(const int cell, const int digit) {
+  notice = nullptr;
+  lookedUp = 0;
+  if (digit == 0 || cell < 0 || cell >= sk::kCells) return;
+  selectedCell = cell;
+  if (sk::isGiven(game, cell)) {
+    notice = tr(STR_SDK_CLUE_FIXED);
+  } else {
+    switch (sk::enterDigit(game, cell, digit, true)) {
+      case sk::Entered::CellFull:
+        notice = tr(STR_SDK_NOTE_FULL);
+        break;
+      case sk::Entered::DigitTaken:
+        notice = tr(STR_SDK_NOTE_TAKEN);
+        break;
+      default:
+        break;
     }
   }
   requestUpdate();
@@ -467,6 +491,43 @@ void SudokuActivity::loop() {
     return;
   }
 
+  // Hold to pencil, without turning Notes on: number first, hold a cell for
+  // the chosen number; cell first, hold a number key for the selected cell.
+  // As in Minesweeper, the lift after a hold is swallowed, so it never also
+  // writes the number in.
+  if (screen == sk::Screen::Board && game.solvedFlag == 0 && interactionsReady) {
+    const fui::DeviceContext device = toybox::makeTarget(renderer).deviceContext();
+    int hx = 0, hy = 0, cell = 0, digit = 0;
+    int target = -1;
+    if (mappedInput.isScreenTouchHeld(hx, hy)) {
+      if (numberFirst && sudokuui::cellAt(device, hx, hy, cell))
+        target = cell;
+      else if (!numberFirst && selectedCell != sk::kNoCell && sudokuui::padKeyAt(device, hx, hy, digit) && digit)
+        target = 100 + digit;
+    }
+    if (target >= 0) {
+      if (!surfaceRevealed()) {
+        holdTarget = -1;
+        holdFired = false;
+        return;
+      }
+      if (target != holdTarget) {
+        holdTarget = target;
+        holdSinceMs = millis();
+        holdFired = false;
+      } else if (!holdFired && millis() - holdSinceMs >= kHoldMs) {
+        holdFired = true;
+        if (target >= 100)
+          pencil(selectedCell, target - 100);
+        else
+          pencil(target, eraseHeld ? 0 : game.armed);
+        mappedInput.swallowCurrentTouch();
+      }
+      return;
+    }
+    holdTarget = -1;
+  }
+
   fui::InputSnapshot input;
   int tapX = 0;
   int tapY = 0;
@@ -598,6 +659,14 @@ void SudokuActivity::loop() {
       requestUpdate();
       return;
 
+    case sudokuui::ActionAutoNotes: {
+      if (screen != sk::Screen::Board) return;
+      const int changed = sk::autoNotes(game);
+      notice = changed > 0 ? tr(STR_SDK_AUTO_FILLED) : changed < 0 ? tr(STR_SDK_AUTO_CLEARED) : nullptr;
+      requestUpdate();
+      return;
+    }
+
     case sudokuui::ActionUndo:
       notice = nullptr;
       if (sk::undoOnce(game))
@@ -711,7 +780,8 @@ void SudokuActivity::render(RenderLock&&) {
 
   interactionsReady = true;
   if (screen == sk::Screen::Board)
-    interactions.limitButtonActions({sudokuui::ActionDigit, sudokuui::ActionNotes, sudokuui::ActionUndo, sudokuui::ActionHint,
+    interactions.limitButtonActions({sudokuui::ActionDigit, sudokuui::ActionNotes, sudokuui::ActionAutoNotes,
+                                     sudokuui::ActionUndo, sudokuui::ActionHint,
                                      sudokuui::ActionSeeResult});
   toybox::reportOverflow(interactions, "Sudoku", &renderer);
 

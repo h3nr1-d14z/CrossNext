@@ -52,6 +52,9 @@ class SudokuActivity final : public Activity {
   void pressCell(int cell);
   // 0 for Erase.
   void pressKey(int digit);
+  // A note, from a hold: the cell held with the chosen number (number first),
+  // or the number key held for the selected cell.
+  void pencil(int cell, int digit);
   void apply(int cell, int digit);
   void hint();
   void tickClock();
@@ -75,8 +78,14 @@ class SudokuActivity final : public Activity {
   sudoku::Level pendingLevel = sudoku::Level::Easy;
   bool showMatches = true;
   bool pendingShowMatches = true;
-  // Numbers are chosen before cells, and stay chosen.
-  bool numberFirst = false;
+  // Numbers are chosen before cells, and stay chosen. The default since 1.19.1:
+  // one tap per cell instead of two.
+  bool numberFirst = true;
+  // A hold in progress: a cell, or 100 + a number key; -1 for none.
+  int holdTarget = -1;
+  unsigned long holdSinceMs = 0;
+  bool holdFired = false;
+  static constexpr unsigned long kHoldMs = 450;
   bool eraseHeld = false;
   // With no cell selected, the number a key was pressed for.
   int lookedUp = 0;

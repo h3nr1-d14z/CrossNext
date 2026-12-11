@@ -246,6 +246,32 @@ inline void holdCell(Game& game, const int cell) {
   game.solvedFlag = 0;
 }
 
+// Notes for the whole board at once: every empty cell that has none gets all
+// the numbers it can still take. When every empty cell already has notes, the
+// press clears them all instead, so pressing again is the way back. Off the
+// undo stack, which is one cell wide: this touches up to sixty cells. The
+// player's own pencilling is never overwritten, only added to where missing.
+// Returns the cells it filled (positive) or cleared (negative).
+inline int autoNotes(Game& game) {
+  if (game.solvedFlag != 0) return 0;
+  bool missing = false;
+  for (int cell = 0; cell < kCells && !missing; ++cell)
+    missing = valueAt(game, cell) == 0 && game.note[cell] == 0 &&
+              static_cast<Mask>(kAllDigits & ~takenAround(game, cell)) != 0;
+  int changed = 0;
+  for (int cell = 0; cell < kCells; ++cell) {
+    if (valueAt(game, cell) != 0) continue;
+    if (missing && game.note[cell] == 0) {
+      game.note[cell] = static_cast<Mask>(kAllDigits & ~takenAround(game, cell));
+      if (game.note[cell]) ++changed;
+    } else if (!missing && game.note[cell] != 0) {
+      game.note[cell] = 0;
+      --changed;
+    }
+  }
+  return changed;
+}
+
 enum class Entered : uint8_t { No, Yes, CellFull, DigitTaken };
 
 // A number key pressed for a cell. The same number again takes it out.
