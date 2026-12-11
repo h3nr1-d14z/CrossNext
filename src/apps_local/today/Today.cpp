@@ -18,6 +18,7 @@
 
 #include "../../network/HttpDownloader.h"
 #include "../../util/PersonalDays.h"
+#include "../discord/DiscordWatch.h"
 #include "../google/GoogleSync.h"
 #include "../notes/NotesCore.h"
 #include "../notes/NotesLibrary.h"
@@ -544,6 +545,8 @@ void drawFooter(toybox::Screen& s, int top, int bottom, int width, const char* o
   const auto events = agenda(day, minute);
   std::vector<std::string> notices;
   if (!problem.empty()) notices.push_back(problem);
+  // One row, and only while someone's tag waits unread in the app.
+  if (std::string tagged = discordwatch::line(); !tagged.empty()) notices.push_back(std::move(tagged));
   // Tasks keep one row, and a countdown gives way to today's calendar.
   const int limit = tasks.empty() ? rows : rows - 1;
   const bool countdown = occasionText && !occasionToday;
@@ -742,6 +745,7 @@ bool refreshDue(bool unattended) {
   // someone setting it up.
   if (unattended && local.tm_hour % 3) return false;
   if (prices::due(now) && olderThan(cache.attempted, now, kRetrySeconds)) return true;
+  if (olderThan(cache.attempted, now, kRetrySeconds) && discordwatch::due(now, unattended ? 150 : 30)) return true;
   return olderThan(cache.attempted, now, googlesync::waiting(now) ? 60 : kRetrySeconds) &&
          googlesync::due(now, unattended);
 }
@@ -786,6 +790,8 @@ bool refresh(const std::function<bool()>& shouldAbort, bool& changed) {
   // These mark their own try, so a second attempt at the weather does not repeat them.
   if (!shouldAbort() && prices::due(now)) changed |= prices::run(now, shouldAbort);
   if (!shouldAbort() && googlesync::due(now, false)) changed |= googlesync::run(now, shouldAbort);
+  // While the radio is up anyway, a few minutes is old enough.
+  if (!shouldAbort() && discordwatch::due(now, 5)) changed |= discordwatch::run(now, shouldAbort);
   return ok;
 }
 

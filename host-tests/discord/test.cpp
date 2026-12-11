@@ -85,5 +85,21 @@ int main() {
   CHECK((suggestPeople(people, "d1") == std::vector<std::string>{"h3nr1.d14z"}));
   CHECK((suggestPeople(people, "", 2) == std::vector<std::string>{"Lan Anh", "lan"}));
   CHECK(suggestPeople(people, "zz").empty());
+  Brief brief;
+  CHECK(parseBrief(R"({"count":5,"mentions":[{"id":"300000000000000009","author":"Lan"},
+    {"id":"300000000000000008","author":"Minh"},{"id":"300000000000000007","author":"Lan"},{"id":"bad","author":"x"}]})",
+                   brief));
+  CHECK(brief.count == 5 && brief.tags.size() == 3);
+  CHECK(briefLine(brief, "") == "Discord: 5 tin · Lan, Minh");
+  CHECK(briefLine(brief, "300000000000000006") == "Discord: 5 tin · Lan, Minh");
+  CHECK(briefLine(brief, "300000000000000007") == "Discord: 2 tin · Lan, Minh");
+  CHECK(briefLine(brief, "300000000000000008") == "Discord: Lan nhắc bạn");
+  CHECK(briefLine(brief, "300000000000000009").empty());
+  CHECK(briefLine(brief, "300000000000000010").empty());
+  Brief none;
+  CHECK(parseBrief(R"({"count":0,"mentions":[]})", none) && briefLine(none, "").empty());
+  CHECK(!parseBrief(R"({"error":{"code":"RATE_LIMITED"}})", none));
+  Brief odd;
+  CHECK(parseBrief(R"({"count":3,"mentions":[]})", odd) && briefLine(odd, "") == "Discord: 3 tin nhắc bạn");
   std::puts("discord ok");
 }

@@ -1,6 +1,7 @@
 #pragma once
 #include <ArduinoJson.h>
 
+#include <algorithm>
 #include <cstdint>
 #include <cstdio>
 #include <ctime>
@@ -270,5 +271,54 @@ inline std::string sendBody(const std::string& text, const std::string& channelI
   std::string out;
   serializeJson(doc, out);
   return out;
+}
+
+// What GET /v1/mentions/brief answered: who tagged the user lately, newest
+// first, and how many there were in all since the id it was asked after.
+struct Brief {
+  struct Tag {
+    std::string id, author;
+  };
+  int count = 0;
+  std::vector<Tag> tags;  // at most kBriefTags
+};
+constexpr size_t kBriefTags = 20;
+
+inline bool parseBrief(const std::string& body, Brief& out) {
+  JsonDocument doc;
+  if (deserializeJson(doc, body) || !doc["mentions"].is<JsonArrayConst>()) return false;
+  Brief brief;
+  brief.count = doc["count"] | 0;
+  for (JsonVariantConst m : doc["mentions"].as<JsonArrayConst>()) {
+    if (brief.tags.size() == kBriefTags) break;
+    Brief::Tag tag{m["id"] | "", clean(m["author"] | "?", 32)};
+    if (idOk(tag.id)) brief.tags.push_back(std::move(tag));
+  }
+  if (brief.count < int(brief.tags.size())) brief.count = int(brief.tags.size());
+  out = std::move(brief);
+  return true;
+}
+
+// The sleep screen's line about tags the app has not shown yet, "" for none.
+// `seen` is the newest mention the app has shown; the brief may be older than
+// that, so only tags after it count.
+inline std::string briefLine(const Brief& brief, const std::string& seen) {
+  int fresh = 0;
+  std::vector<std::string> names;
+  for (const auto& tag : brief.tags) {
+    if (!seen.empty() && !newer(tag.id, seen)) break;  // newest first
+    ++fresh;
+    if (names.size() < 2 && std::find(names.begin(), names.end(), tag.author) == names.end())
+      names.push_back(tag.author);
+  }
+  // Past the ids it holds, the brief's own count is all there is to go on.
+  if (fresh == int(brief.tags.size())) fresh = brief.count;
+  if (fresh <= 0) return {};
+  if (fresh == 1 && !names.empty()) return "Discord: " + names[0] + " nhắc bạn";
+  // Short: a full row is about 36 letters, and the names are what matter.
+  std::string line = "Discord: " + std::to_string(fresh) + " tin";
+  if (names.empty()) line += " nhắc bạn";
+  for (size_t n = 0; n < names.size(); ++n) line += (n ? ", " : " · ") + names[n];
+  return line;
 }
 }  // namespace discord

@@ -393,7 +393,8 @@ bool syncNow(std::string& message) {
 }
 
 std::string status(int64_t now, const char* offline) {
-  if (!configured()) return "Google: thiếu google-sync.txt";
+  // Not set up is a choice, not a problem: the row goes to something else.
+  if (!configured()) return "";
   if (address().empty()) return "Google: cần link có đuôi /exec";
   const State s = load();
   if (now - s.synced <= 86400)
