@@ -82,8 +82,11 @@ void grid(toybox::Screen& s, fui::Rect area, const sk::Game& game, int selected 
       for (int d = 1; d <= 9; ++d) {
         if (!(notes & sk::bitFor(d))) continue;
         text[0] = char('0' + d);
-        numerals::draw(s.target(), rect(r.x + 5 + (d - 1) % 3 * third, r.y + 5 + (d - 1) / 3 * third, third, third),
-                       text, fui::Color::Black, sudokudigits::note, 1024);
+        const auto spot = rect(r.x + 5 + (d - 1) % 3 * third, r.y + 5 + (d - 1) / 3 * third, third, third);
+        // The chosen number's notes white on black, so the cells it may go in stand out.
+        const bool lit = d == highlight;
+        if (lit) s.target().fill(spot.inset({-2, -2, -2, -2}), black, 3);
+        numerals::draw(s.target(), spot, text, lit ? fui::Color::White : fui::Color::Black, sudokudigits::note, 1024);
       }
     }
     if (small) continue;
