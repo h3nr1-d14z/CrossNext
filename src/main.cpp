@@ -32,6 +32,8 @@
 #include <driver/gpio.h>
 #include <esp_sntp.h>
 #ifndef SIMULATOR
+#include <driver/rtc_io.h>
+#include <esp_sleep.h>
 #include <esp_timer.h>
 #endif
 #include <soc/soc_caps.h>
@@ -63,6 +65,7 @@
 #include "apps_local/power/PowerMenuActivity.h"
 #include "apps_local/powerprobe/PowerProbe.h"
 #include "apps_local/network/SavedWifi.h"
+#include "apps_local/power/SleepKeys.h"
 #include "apps_local/today/Today.h"
 #include "apps_local/ui/RemoteBindingActions.h"
 #include "apps_local/ui/RemoteShortcutChoices.h"
@@ -165,6 +168,14 @@ constexpr uint32_t TODAY_SHOWN_MAGIC = 0x70DA4A11;
 // The device restarts and treats it as the wake press it was meant to be.
 RTC_NOINIT_ATTR uint32_t pressedDuringTimerWakeMagic;
 constexpr uint32_t PRESSED_DURING_TIMER_WAKE_MAGIC = 0x70DAB007;
+// The sleep-key mapping of the last sleep (sleepkeys::Config, 7 bytes), so a
+// wake can tell its gesture apart before the card and the settings are up.
+RTC_NOINIT_ATTR uint32_t sleepKeysMagic;
+RTC_NOINIT_ATTR uint8_t sleepKeysSaved[8];
+constexpr uint32_t SLEEP_KEYS_MAGIC = 0x5EE9C0D1;
+// The X4 Pro's side key beside the power key (Down/Right). Not GPIO0: that is
+// a boot strap, and holding it through the wake reset could stall the boot.
+constexpr int8_t SLEEP_SIDE_KEY_PIN = 7;
 
 // Definitions for SilentRestart.h. RTC_NOINIT survives ESP.restart() but not power loss.
 RTC_NOINIT_ATTR uint32_t silentRebootMagic;
@@ -610,8 +621,52 @@ static bool loadSleepFrameBuffer(bool restorePixels) {
 // repaint below it. Without the attribute that guarantee was a comment, and
 // the `break;` sitting after each of these calls is exactly the shape that
 // would quietly fall through and light the panel if it ever stopped holding.
+// SETTINGS has been read from the card this boot, so the sleep-key mapping can
+// be taken from it rather than from the last sleep's copy.
+static bool settingsLoaded = false;
+
+static sleepkeys::Config sleepKeysFromSettings() {
+  sleepkeys::Config c;
+  c.power[0] = SETTINGS.sleepPowerPress;
+  c.power[1] = SETTINGS.sleepPowerDouble;
+  c.power[2] = SETTINGS.sleepPowerHold;
+  c.side[0] = SETTINGS.sleepSidePress;
+  c.side[1] = SETTINGS.sleepSideDouble;
+  c.side[2] = SETTINGS.sleepSideHold;
+  c.app = SETTINGS.sleepOpenApp;
+  return c;
+}
+
+// The mapping the last sleep went down with; the defaults after power loss.
+static sleepkeys::Config savedSleepKeys() {
+  sleepkeys::Config c;
+  if (sleepKeysMagic != SLEEP_KEYS_MAGIC) return c;
+  for (int g = 0; g < sleepkeys::kGestures; ++g) {
+    c.power[g] = sleepKeysSaved[g];
+    c.side[g] = sleepKeysSaved[3 + g];
+  }
+  c.app = sleepKeysSaved[6];
+  return c;
+}
+
+// Kept for the next wake, and the side key armed only when it does something.
+static void armSleepKeys() {
+  if (!BoardConfig::isX4Pro()) return;
+  const sleepkeys::Config c = settingsLoaded ? sleepKeysFromSettings() : savedSleepKeys();
+  for (int g = 0; g < sleepkeys::kGestures; ++g) {
+    sleepKeysSaved[g] = c.power[g];
+    sleepKeysSaved[3 + g] = c.side[g];
+  }
+  sleepKeysSaved[6] = c.app;
+  sleepKeysMagic = SLEEP_KEYS_MAGIC;
+#if CROSSPLAY_CAN_ARM_TIMER
+  powerManager.setExtraWakePin(sleepkeys::sideArmed(c) ? SLEEP_SIDE_KEY_PIN : -1);
+#endif
+}
+
 CROSSPLAY_SLEEP_NORETURN static void startDeepSleepArmed(const uint64_t timerMicros) {
   bootguard::confirmBeforeReset();
+  armSleepKeys();
 #if CROSSPLAY_CAN_ARM_TIMER
   powerManager.startDeepSleep(gpio, timerMicros);
 #else
@@ -644,6 +699,9 @@ static void restartIfPowerPressed() {
 }
 #endif
 
+// A sleep key asked for the Today screen to be fetched now, due or not.
+static bool forceTodayRefresh = false;
+
 // Joins the last network and fetches, or says what stopped it.
 static today::Issue fetchToday(bool& changed) {
   using today::Issue;
@@ -672,7 +730,7 @@ static today::Issue fetchToday(bool& changed) {
   }
   trustedtime::startSync();
   for (int attempt = 0; attempt < 2; ++attempt) {
-    if (today::refresh(interrupted, changed)) return Issue::None;
+    if (today::refresh(interrupted, changed, forceTodayRefresh)) return Issue::None;
     if (interrupted()) return Issue::Stopped;
   }
   return Issue::NotLoaded;
@@ -681,7 +739,7 @@ static today::Issue fetchToday(bool& changed) {
 // Runs with the sleep screen already showing, so nobody waits for it. A press
 // of the power button gives up and lets the device finish going to sleep.
 static void refreshTodayScreen(bool unattended) {
-  if (!today::refreshDue(unattended)) return;
+  if (!forceTodayRefresh && !today::refreshDue(unattended)) return;
   bool changed = false;
   const auto issue = fetchToday(changed);
   using today::Issue;
@@ -983,6 +1041,11 @@ static void tickTodayClock() {
 #endif
 
 void setupDisplayAndFonts(bool seamless = false) {
+  // Once per boot: a sleep key's lit standby may have brought the panel up
+  // already, and the boot it then hands over to must not begin it twice.
+  static bool done = false;
+  if (done) return;
+  done = true;
   resolveDisplayController();
   display.begin(seamless);
   renderer.begin();
@@ -1003,6 +1066,115 @@ void setupDisplayAndFonts(bool seamless = false) {
   sdFontSystem.begin(renderer);
 
   LOG_DBG("MAIN", "Fonts setup");
+}
+
+#if CROSSPLAY_CAN_ARM_TIMER
+// Waits, at most a few seconds, until neither sleep key is down, so a key
+// still held from its gesture is not read as a press by what comes next.
+static void waitSleepKeysReleased() {
+  for (int waited = 0; waited < 3000; waited += 10) {
+    const bool side = digitalRead(SLEEP_SIDE_KEY_PIN) == LOW;
+    if (!gpio.isPowerButtonPhysicallyPressed() && !side) return;
+    delay(10);
+  }
+}
+
+// "Light on" while asleep. A frontlight is PWM, and the PWM stops in deep
+// sleep, so the reader stays awake doing nothing with the sleep screen on the
+// panel and the light at its saved brightness: about what reading with the
+// light on costs. The Today clock keeps ticking. The keys still work: the
+// Light gesture again turns it off and goes back to deep sleep, and so does
+// half an hour without a touch; any other gesture's action is returned, to be
+// run as if it had woken the reader.
+static constexpr unsigned long LIT_STANDBY_MS = 30UL * 60UL * 1000UL;
+
+static sleepkeys::Action litStandby(const sleepkeys::Config& keys) {
+  const bool side = sleepkeys::sideArmed(keys);
+  rtc_gpio_deinit(static_cast<gpio_num_t>(SLEEP_SIDE_KEY_PIN));
+  pinMode(SLEEP_SIDE_KEY_PIN, INPUT_PULLUP);
+  Frontlight.setOn(true);
+  LOG_INF("MAIN", "Sleep key: light on, asleep");
+  waitSleepKeysReleased();
+  bool clockRunning = todayShownMagic == TODAY_SHOWN_MAGIC && today::tick() != today::Tick::FullPage;
+  bool panelUp = false;
+  unsigned long nextClock = 0;
+  const unsigned long started = millis();
+  while (millis() - started < LIT_STANDBY_MS) {
+    if (clockRunning && millis() >= nextClock) {
+      nextClock = millis() + 1000;
+      const auto tick = today::tick();
+      if (tick != today::Tick::TooEarly) {
+        const bool first = !panelUp;
+        if (!panelUp) {
+          setupDisplayAndFonts(/*seamless=*/true);
+          panelUp = true;
+        }
+        if (tick == today::Tick::Paint) {
+          if (first) {
+            if (!today::drawShownMinute(renderer)) clockRunning = false;
+            display.resumeFromFrameBuffer();
+          }
+          if (clockRunning && today::drawNextMinute(renderer)) display.displayBuffer(HalDisplay::FAST_REFRESH);
+        } else if (today::draw(renderer)) {
+          display.displayBuffer(HalDisplay::HALF_REFRESH);
+        } else {
+          clockRunning = false;
+        }
+      }
+    }
+    const bool powerDown = gpio.isPowerButtonPhysicallyPressed();
+    const bool sideDown = side && digitalRead(SLEEP_SIDE_KEY_PIN) == LOW;
+    if (!powerDown && !sideDown) {
+      delay(20);
+      continue;
+    }
+    const auto key = powerDown ? sleepkeys::Key::Power : sleepkeys::Key::Side;
+    sleepkeys::Reader reader;
+    sleepkeys::Gesture gesture = sleepkeys::Gesture::Press;
+    const unsigned long from = millis();
+    const auto down = [key] {
+      return key == sleepkeys::Key::Side ? digitalRead(SLEEP_SIDE_KEY_PIN) == LOW
+                                         : gpio.isPowerButtonPhysicallyPressed();
+    };
+    reader.start(0, true);
+    while (!reader.update(static_cast<uint32_t>(millis() - from), down(), gesture) && millis() - from < 3000) delay(2);
+    const auto action = sleepkeys::actionFor(keys, key, gesture);
+    LOG_INF("MAIN", "Sleep key while lit: action %d", static_cast<int>(action));
+    if (action == sleepkeys::Action::Nothing) {
+      waitSleepKeysReleased();
+      continue;
+    }
+    if (action == sleepkeys::Action::Light) break;
+    // Waking keeps the light on, for whoever is reading in the dark; the
+    // sleep-screen actions run without it.
+    if (action != sleepkeys::Action::Wake && action != sleepkeys::Action::OpenApp) Frontlight.setOn(false);
+    if (panelUp) display.deepSleep();
+    return action;
+  }
+  Frontlight.setOn(false);
+  if (panelUp) display.deepSleep();
+  return sleepkeys::Action::Nothing;
+}
+#endif
+
+// Set by an "Open app" sleep key: where this wake lands instead of the usual.
+static int wakeOpenApp = -1;
+
+// Opens the app a sleep key chose. False to fall back to the usual wake.
+static bool openWakeApp(const int app, const bool needsWakeRefresh) {
+  switch (static_cast<sleepkeys::App>(app)) {
+    case sleepkeys::App::Home:
+      activityManager.goHome(HomeMenuItem::NONE, needsWakeRefresh);
+      return true;
+    case sleepkeys::App::ContinueReading:
+      if (APP_STATE.openEpubPath.empty()) return false;
+      activityManager.goToReader(APP_STATE.openEpubPath);
+      return true;
+    default: {
+      const char* title = sleepkeys::shelfTitle(static_cast<sleepkeys::App>(app));
+      return title && openShelfShortcut(title);
+    }
+  }
 }
 
 void setup() {
@@ -1074,17 +1246,73 @@ void setup() {
   powerManager.begin();
 
   auto wakeupReason = gpio.getWakeupReason();
+  bool pressDuringTimerWake = false;
 #if CROSSPLAY_CAN_ARM_TIMER
-  if (pressedDuringTimerWakeMagic == PRESSED_DURING_TIMER_WAKE_MAGIC && !rebootedFromPanic)
+  if (pressedDuringTimerWakeMagic == PRESSED_DURING_TIMER_WAKE_MAGIC && !rebootedFromPanic) {
     wakeupReason = HalGPIO::WakeupReason::PowerButton;
+    pressDuringTimerWake = true;
+  }
   pressedDuringTimerWakeMagic = 0;
   if (wakeupReason == HalGPIO::WakeupReason::Timer) watchPowerButton();
+#endif
+  // Which key woke the reader and how it was pressed, when the sleep keys ask
+  // for it (see SleepKeys.h). Left alone, the power key skips all of this and
+  // wakes exactly as it always has.
+  const sleepkeys::Config sleepKeys = savedSleepKeys();
+  sleepkeys::Key wakeKey = sleepkeys::Key::Power;
+  bool wakeGestureRead = false;
+  bool wakeGestureHeld = false;
+  sleepkeys::Gesture wakeGesture = sleepkeys::Gesture::Press;
+#if CROSSPLAY_CAN_ARM_TIMER
+  if (BoardConfig::isX4Pro() && esp_reset_reason() == ESP_RST_DEEPSLEEP) {
+    // A sleep that armed the side key left it routed to its RTC pad, where the
+    // awake firmware would never see it as the Down key again. Back to digital,
+    // whatever woke the reader; a no-op when the sleep did not arm it.
+    rtc_gpio_deinit(static_cast<gpio_num_t>(SLEEP_SIDE_KEY_PIN));
+    pinMode(SLEEP_SIDE_KEY_PIN, INPUT_PULLUP);
+  }
+  if (BoardConfig::isX4Pro() && wakeupReason == HalGPIO::WakeupReason::PowerButton && !pressDuringTimerWake) {
+    const bool fromExt1 = esp_reset_reason() == ESP_RST_DEEPSLEEP &&
+                          esp_sleep_get_wakeup_cause() == ESP_SLEEP_WAKEUP_EXT1;
+    const uint64_t woke = fromExt1 ? esp_sleep_get_ext1_wakeup_status() : 0;
+    if ((woke & (1ULL << SLEEP_SIDE_KEY_PIN)) && !(woke & (1ULL << BoardConfig::ACTIVE.input.power)))
+      wakeKey = sleepkeys::Key::Side;
+    if (wakeKey == sleepkeys::Key::Side || sleepkeys::powerNeedsGesture(sleepKeys)) {
+      const bool side = wakeKey == sleepkeys::Key::Side;
+      const auto down = [side] {
+        return side ? digitalRead(SLEEP_SIDE_KEY_PIN) == LOW : gpio.isPowerButtonPhysicallyPressed();
+      };
+      // How long the reset and start-up took is not knowable from here; how far
+      // into its own run the app is when it first looks, is.
+      const unsigned long firstLook = millis();
+      sleepkeys::Reader reader;
+      reader.start(0, down());
+      while (!reader.update(static_cast<uint32_t>(millis() - firstLook), down(), wakeGesture)) {
+        if (millis() - firstLook > 3000) break;  // a key stuck down: take it as a hold
+        delay(2);
+      }
+      if (millis() - firstLook > 3000) wakeGesture = sleepkeys::Gesture::Hold;
+      wakeGestureRead = true;
+      wakeGestureHeld = reader.heldAtStart(static_cast<uint32_t>(millis() - firstLook));
+      LOG_INF("MAIN", "Sleep key: %s %s, first look %lu ms into the app", side ? "side" : "power",
+              wakeGesture == sleepkeys::Gesture::Hold     ? "hold"
+              : wakeGesture == sleepkeys::Gesture::Double ? "double"
+                                                          : "press",
+              firstLook);
+    }
+  }
+#else
+  (void)pressDuringTimerWake;
+  (void)sleepKeys;
+  (void)wakeGesture;
+  (void)wakeGestureHeld;
 #endif
   // Sample the wake hold now — a click wake is released within milliseconds of
   // boot — but defer the sleep-or-boot decision until SETTINGS is loaded below:
   // click-to-wake is a setting, and an X4 battery power-off cuts all power, so
-  // only SD state survives to the next boot.
-  const bool wakeHoldVerified = wakeupReason != HalGPIO::WakeupReason::PowerButton || gpio.verifyPowerButtonWakeup();
+  // only SD state survives to the next boot. A gesture already read answers it.
+  const bool wakeHoldVerified = wakeupReason != HalGPIO::WakeupReason::PowerButton ||
+                                (wakeGestureRead ? wakeGestureHeld : gpio.verifyPowerButtonWakeup());
 
   // X4 Pro and X4 Classic both map BTN_UP to GPIO0 — an ESP32-S3 boot strap — so
   // gate recovery on the non-strap Down key (GPIO7) to avoid a stuck-in-recovery loop.
@@ -1154,6 +1382,7 @@ void setup() {
     SETTINGS.readerMenuStyle = CrossPointSettings::READER_MENU_TOOLBAR;
   }
   SETTINGS.loadFromFile();
+  settingsLoaded = true;
   bleturner::begin(pageturner::host, SETTINGS.ble);
   // After checkPanic() so the panic record is still there to read, and after
   // the settings so the toggle is known; reads one card file, never the radio.
@@ -1225,14 +1454,47 @@ void setup() {
       LOG_DBG("MAIN", "Dev bridge build: skipping power button verification");
       break;
 #else
-      if (!powermenu::acceptsWake(static_cast<powermenu::WakeMode>(SETTINGS.powerWakeMode), wakeHoldVerified)) {
+    {
+      // What the key asked for, when it was read: see SleepKeys.h.
+      auto action = sleepkeys::Action::Wake;
+#if CROSSPLAY_CAN_ARM_TIMER
+      const sleepkeys::Config keys = sleepKeysFromSettings();
+      if (wakeGestureRead) action = sleepkeys::actionFor(keys, wakeKey, wakeGesture);
+      if (action == sleepkeys::Action::Light) action = litStandby(keys);
+      if (wakeGestureRead) waitSleepKeysReleased();
+      const bool todayOnPanel = today::enabled() && todayShownMagic == TODAY_SHOWN_MAGIC;
+      if ((action == sleepkeys::Action::RefreshToday || action == sleepkeys::Action::NextPage) && !todayOnPanel) {
+        LOG_INF("MAIN", "Sleep key: the Today screen is not showing, nothing to do");
+        action = sleepkeys::Action::Nothing;
+      }
+#endif
+      if (action == sleepkeys::Action::Wake && wakeKey == sleepkeys::Key::Power &&
+          !powermenu::acceptsWake(static_cast<powermenu::WakeMode>(SETTINGS.powerWakeMode), wakeHoldVerified)) {
         LOG_DBG("MAIN", "Power-button wake not held through verification, sleeping");
+        action = sleepkeys::Action::Nothing;
+      }
+      if (action == sleepkeys::Action::Nothing) {
         powerprobe::beforeSleep();
         Storage.prepareForDeepSleep();
         startDeepSleepArmed(resleepTimerMicros());
       }
-      wakePowerReleasePending = true;
+#if CROSSPLAY_CAN_ARM_TIMER
+      if (action == sleepkeys::Action::RefreshToday || action == sleepkeys::Action::NextPage) {
+        // The unattended path below repaints the sleep screen and goes back
+        // down without showing anybody a UI; a power press meanwhile restarts
+        // into a real wake, as on a timer wake.
+        forceTodayRefresh = action == sleepkeys::Action::RefreshToday;
+        if (action == sleepkeys::Action::NextPage) today::requestNextPage();
+        unattendedWakeMagic = UNATTENDED_WAKE_MAGIC;
+        bootKind = wakepolicy::Boot::Unattended;
+        watchPowerButton();
+        break;
+      }
+      if (action == sleepkeys::Action::OpenApp) wakeOpenApp = keys.app;
+#endif
+      wakePowerReleasePending = wakeKey == sleepkeys::Key::Power;
       break;
+    }
 #endif
 #if CROSSPLAY_CAN_ARM_TIMER
     case HalGPIO::WakeupReason::Timer: {
@@ -1355,6 +1617,8 @@ void setup() {
   } else if (rebootedFromPanic) {
     // If we rebooted from a panic, go to crash report screen to show the panic info
     activityManager.goToCrashReport();
+  } else if (wakeOpenApp >= 0 && openWakeApp(wakeOpenApp, needsWakeRefresh)) {
+    // A sleep key asked for this app.
   } else if (resume == BootResume::Silent && snapshotTarget == SILENT_REBOOT_TARGET_READER &&
              !APP_STATE.openEpubPath.empty()) {
     activityManager.goToReader(APP_STATE.openEpubPath);

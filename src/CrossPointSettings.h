@@ -310,6 +310,12 @@ class CrossPointSettings : public PersistableStore<CrossPointSettings> {
   // X4 Pro: double-click power toggles the frontlight. Disabling frees the
   // power button for shortPwrBtn actions without the double-click wait.
   uint8_t doubleClickPwrLight = 1;
+  // X4 Pro, while asleep: sleepkeys::Action per gesture (press, double, hold)
+  // for the power key and the side key beside it, and the app OpenApp opens.
+  // Power defaults to Wake (as before), the side key to Nothing (not armed).
+  uint8_t sleepPowerPress = 0, sleepPowerDouble = 0, sleepPowerHold = 0;
+  uint8_t sleepSidePress = 1, sleepSideDouble = 1, sleepSideHold = 1;
+  uint8_t sleepOpenApp = 0;
   uint8_t homeButtonTapAction = static_cast<uint8_t>(HomeButtonAction::Home);  // Legacy save field; tap is fixed.
   uint8_t homeButtonDoubleTapAction = static_cast<uint8_t>(HomeButtonAction::ToggleFrontlight);
   uint8_t homeButtonDoubleTapTiming = 0;

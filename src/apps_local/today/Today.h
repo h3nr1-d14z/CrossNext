@@ -36,7 +36,13 @@ void note(Issue issue, bool attempted);
 bool incomplete();
 // Needs a connection. False when the weather did not load; `changed` is set when
 // there is something new to draw.
-bool refresh(const std::function<bool()>& shouldAbort, bool& changed);
+// `force` fetches everything set up, due or not: someone asked, on a key.
+bool refresh(const std::function<bool()>& shouldAbort, bool& changed, bool force = false);
+
+// The next draw() shows the next page of the footer's events and tasks, past
+// what the first page has room for, wrapping back to the first after the last.
+// Only that draw: the hourly repaint starts again on the first page.
+void requestNextPage();
 
 // Seconds until the next self-wake, 0 for none.
 uint32_t secondsToWake();
