@@ -53,6 +53,11 @@ class HalPowerManager {
   // sleep returns when the window closes, so the attribute is device-only.
   [[noreturn]] void startDeepSleep(HalGPIO& gpio, uint64_t timerWakeMicros = 0) const;
 
+  // A second active-low key that also wakes the device from the next deep sleep
+  // (the X4 Pro's side key), or -1 for the power button alone. Device-only: the
+  // simulator's HalPowerManager has no such thing.
+  void setExtraWakePin(int8_t pin) { extraWakePin = pin; }
+
   // Get battery percentage (range 0-100)
   uint16_t getBatteryPercentage() const;
 
@@ -73,4 +78,6 @@ class HalPowerManager {
     Lock(Lock&&) = delete;
     Lock& operator=(Lock&&) = delete;
   };
+ private:
+  int8_t extraWakePin = -1;
 };

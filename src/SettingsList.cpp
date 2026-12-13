@@ -262,6 +262,29 @@ void forEachBaseSetting(SettingVisitor visit, void* context) {
   emit(SettingInfo::Enum(StrId::STR_POWER_WAKE_MODE, &CrossPointSettings::powerWakeMode,
                          {StrId::STR_POWER_WAKE_SHORT_PRESS, StrId::STR_POWER_WAKE_LONG_PRESS}, "powerWakeMode",
                          StrId::STR_CAT_CONTROLS));
+  // X4 Pro only: what the keys do while the reader sleeps (sleepkeys::Action).
+  if (BoardConfig::isX4Pro()) {
+    const std::vector<StrId> actions = {StrId::STR_ASLEEP_WAKE,    StrId::STR_ASLEEP_NOTHING,
+                                        StrId::STR_ASLEEP_REFRESH, StrId::STR_ASLEEP_LIGHT,
+                                        StrId::STR_ASLEEP_NEXT,    StrId::STR_ASLEEP_OPEN_APP};
+    emit(SettingInfo::Enum(StrId::STR_ASLEEP_POWER_PRESS, &CrossPointSettings::sleepPowerPress, actions,
+                           "sleepPowerPress", StrId::STR_CAT_CONTROLS));
+    emit(SettingInfo::Enum(StrId::STR_ASLEEP_POWER_DOUBLE, &CrossPointSettings::sleepPowerDouble, actions,
+                           "sleepPowerDouble", StrId::STR_CAT_CONTROLS));
+    emit(SettingInfo::Enum(StrId::STR_ASLEEP_POWER_HOLD, &CrossPointSettings::sleepPowerHold, actions,
+                           "sleepPowerHold", StrId::STR_CAT_CONTROLS));
+    emit(SettingInfo::Enum(StrId::STR_ASLEEP_SIDE_PRESS, &CrossPointSettings::sleepSidePress, actions,
+                           "sleepSidePress", StrId::STR_CAT_CONTROLS));
+    emit(SettingInfo::Enum(StrId::STR_ASLEEP_SIDE_DOUBLE, &CrossPointSettings::sleepSideDouble, actions,
+                           "sleepSideDouble", StrId::STR_CAT_CONTROLS));
+    emit(SettingInfo::Enum(StrId::STR_ASLEEP_SIDE_HOLD, &CrossPointSettings::sleepSideHold, actions,
+                           "sleepSideHold", StrId::STR_CAT_CONTROLS));
+    emit(SettingInfo::Enum(StrId::STR_ASLEEP_APP, &CrossPointSettings::sleepOpenApp,
+                           {StrId::STR_ASLEEP_APP_HOME, StrId::STR_ASLEEP_APP_READING, StrId::STR_ASLEEP_APP_DISCORD,
+                            StrId::STR_ASLEEP_APP_SUDOKU, StrId::STR_ASLEEP_APP_TODO, StrId::STR_ASLEEP_APP_NOTES,
+                            StrId::STR_ASLEEP_APP_COMICS, StrId::STR_ASLEEP_APP_CALENDAR},
+                           "sleepOpenApp", StrId::STR_CAT_CONTROLS));
+  }
   // Erased below unless the QMI8658 IMU is present (X3).
   emit(SettingInfo::Enum(StrId::STR_TILT_PAGE_TURN, &CrossPointSettings::tiltPageTurn,
                          {StrId::STR_STATE_OFF, StrId::STR_NORMAL, StrId::STR_INVERTED}, "tiltPageTurn",

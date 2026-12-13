@@ -99,6 +99,12 @@ constexpr int kRoundUp = 5;
 
 bool clockLive() { return clockState.magic == kClockMagic; }
 
+// The footer page on the panel, kept through deep sleep for the next "next page".
+RTC_NOINIT_ATTR uint32_t pageMagic;
+RTC_NOINIT_ATTR uint32_t pageShown;
+constexpr uint32_t kPageMagic = 0x70DA9A6E;
+int bootPage = 0;  // the footer page every draw() of this boot shows
+
 bool clockWanted() { return powerManager.getBatteryPercentage() >= 20; }
 
 // Fixed cells: a narrow 1 must not shift the other digit.
@@ -538,8 +544,10 @@ void drawPrices(toybox::Screen& s, int top, int width, const std::vector<prices:
 
 // Below the rule: what is coming up and what is left to do, or the coming days
 // when that leaves room.
-void drawFooter(toybox::Screen& s, int top, int bottom, int width, const char* occasionText, bool occasionToday,
-                const Cache& c, int day, int minute, const std::string& problem) {
+// The events and tasks past the first page, three to a page. Returns the page
+// drawn, 0 when there is no such page and the first was drawn instead.
+int drawFooter(toybox::Screen& s, int top, int bottom, int width, const char* occasionText, bool occasionToday,
+               const Cache& c, int day, int minute, const std::string& problem, int page) {
   constexpr int row = 40, rows = 3;
   const auto tasks = openTasks();
   const auto events = agenda(day, minute);
@@ -559,6 +567,38 @@ void drawFooter(toybox::Screen& s, int top, int bottom, int width, const char* o
   const int total = int(tasks.size()), room = rows - lines;
   const int shown = total <= room ? total : room - 1;
   const int used = lines + std::min(total, room);
+  if (page > 0) {
+    // What the first page left out: its hidden events, then its hidden tasks.
+    const int rest = hidden + (total - std::max(shown, 0));
+    const int pages = (rest + rows - 1) / rows;
+    if (page <= pages) {
+      const int first = (page - 1) * rows, count = std::min(rows, rest - first);
+      int at = top + (bottom - top - count * row) / 2;
+      for (int n = 0; n < count; ++n, at += row) {
+        const int index = first + n;
+        // The page number at the end of the last row, as "+3" is on the first page.
+        const int more = n == count - 1 ? 56 : 0;
+        if (more) {
+          char number[12];
+          std::snprintf(number, sizeof(number), "%d/%d", page + 1, pages + 1);
+          label(s, fui::makeRect(kMargin + width - more, at, more, row), number, Small, fui::TextAlign::Right);
+        }
+        if (index < hidden) {
+          label(s, fui::makeRect(kMargin, at, width - more, row), events[eventRows + index].c_str(), Text);
+          continue;
+        }
+        const auto& task = tasks[std::max(shown, 0) + index - hidden];
+        s.target().stroke(fui::makeRect(kMargin, at + 10, 22, 22), dashboard::ink, 2, 5);
+        const std::string due = googlesync::dueLabel(task.due, day, true);
+        const int dueWidth = due.empty() || more ? 0 : 104;
+        label(s, fui::makeRect(kMargin + 34, at, width - 34 - dueWidth - more, row), task.text.c_str(), Text);
+        if (dueWidth)
+          label(s, fui::makeRect(kMargin + width - dueWidth, at, dueWidth, row), due.c_str(), Small,
+                fui::TextAlign::Right);
+      }
+      return page;
+    }
+  }
   int y = top + (bottom - top - used * row) / 2;
   if (used <= 1) {
     const int height = 98 + used * row;
@@ -581,13 +621,16 @@ void drawFooter(toybox::Screen& s, int top, int bottom, int width, const char* o
     if (dueWidth)
       label(s, fui::makeRect(kMargin + width - dueWidth, y, dueWidth, row), due.c_str(), Small, fui::TextAlign::Right);
   }
-  if (shown == total) return;
+  if (shown == total) return 0;
   char text[40];
   const int indent = shown ? 34 : 0;
   std::snprintf(text, sizeof(text), shown ? "và %d việc nữa" : "%d việc cần làm", total - shown);
   label(s, fui::makeRect(kMargin + indent, y, width - indent, row), text, Text);
+  return 0;
 }
 }  // namespace
+
+void requestNextPage() { bootPage = (pageMagic == kPageMagic ? int(pageShown) : 0) + 1; }
 
 bool enabled() { return SETTINGS.sleepScreen == CrossPointSettings::SLEEP_SCREEN_MODE::TODAY; }
 
@@ -672,8 +715,10 @@ static bool drawPage(GfxRenderer& renderer, bool withClock) {
     rule += 2 + kPriceBand;
     target.fill(fui::makeRect(kMargin, rule, width, 2), dashboard::ink);
   }
-  drawFooter(screen, rule + 4, height - 8, width, notice, occasionToday, cache, day, local.tm_hour * 60 + local.tm_min,
-             googlesync::status(now, offlineText(cache.issue)));
+  pageShown = uint32_t(drawFooter(screen, rule + 4, height - 8, width, notice, occasionToday, cache, day,
+                                  local.tm_hour * 60 + local.tm_min, googlesync::status(now, offlineText(cache.issue)),
+                                  bootPage));
+  pageMagic = kPageMagic;
 
   if (clock) {
     // Without the saved page the digits could never change: show the day instead.
@@ -782,16 +827,17 @@ static bool refreshWeather(const std::function<bool()>& shouldAbort) {
   return true;
 }
 
-bool refresh(const std::function<bool()>& shouldAbort, bool& changed) {
+bool refresh(const std::function<bool()>& shouldAbort, bool& changed, const bool force) {
   const int64_t now = std::time(nullptr);
-  const bool wanted = olderThan(loadCache().fetched, now, kStaleSeconds);
+  const bool wanted = force || olderThan(loadCache().fetched, now, kStaleSeconds);
   const bool ok = !wanted || refreshWeather(shouldAbort);
   changed |= wanted && ok;
   // These mark their own try, so a second attempt at the weather does not repeat them.
-  if (!shouldAbort() && prices::due(now)) changed |= prices::run(now, shouldAbort);
-  if (!shouldAbort() && googlesync::due(now, false)) changed |= googlesync::run(now, shouldAbort);
+  if (!shouldAbort() && (force || prices::due(now))) changed |= prices::run(now, shouldAbort);
+  if (!shouldAbort() && (googlesync::due(now, false) || (force && googlesync::configured())))
+    changed |= googlesync::run(now, shouldAbort);
   // While the radio is up anyway, a few minutes is old enough.
-  if (!shouldAbort() && discordwatch::due(now, 5)) changed |= discordwatch::run(now, shouldAbort);
+  if (!shouldAbort() && discordwatch::due(now, force ? 0 : 5)) changed |= discordwatch::run(now, shouldAbort);
   return ok;
 }
 

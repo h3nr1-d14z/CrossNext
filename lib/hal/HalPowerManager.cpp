@@ -6,6 +6,9 @@
 #include <PowerManager.h>
 #include <WiFi.h>
 #include <esp_sleep.h>
+#if SOC_PM_SUPPORT_EXT1_WAKEUP
+#include <driver/rtc_io.h>
+#endif
 #include <soc/soc_caps.h>
 
 #include <cassert>
@@ -149,6 +152,30 @@ void HalPowerManager::setPowerSaving(bool enabled) {
 
   // Waits for the power button to be physically released (so holding it doesn't
   // immediately wake the device again), then arms the wake source and sleeps.
+#if SOC_PM_SUPPORT_EXT1_WAKEUP
+  if (extraWakePin >= 0 && !powerOffRequested && BoardConfig::ACTIVE.input.power >= 0 &&
+      !BoardConfig::ACTIVE.input.powerActiveHigh) {
+    // The power button and a second active-low key, either one waking: the
+    // same ext1 source with both pins in its mask (ANY_LOW on the S3). Arming
+    // the pair replaces the power-only mask armPowerButtonWakeup() sets.
+    const auto extra = static_cast<gpio_num_t>(extraWakePin);
+    freeink::PowerManager::waitForPowerButtonRelease();
+    pinMode(extraWakePin, INPUT_PULLUP);
+    for (int waited = 0; digitalRead(extraWakePin) == LOW && waited < 3000; waited += 20) delay(20);
+    freeink::PowerManager::armPowerButtonWakeup();
+    // The pull-up has to outlast the digital domain: set it on the RTC pad and
+    // keep the RTC peripherals powered, a few microamps, only while armed.
+    rtc_gpio_init(extra);
+    rtc_gpio_set_direction(extra, RTC_GPIO_MODE_INPUT_ONLY);
+    rtc_gpio_pulldown_dis(extra);
+    rtc_gpio_pullup_en(extra);
+    esp_sleep_pd_config(ESP_PD_DOMAIN_RTC_PERIPH, ESP_PD_OPTION_ON);
+    freeink::PowerManager::armWakeOnPins((1ULL << BoardConfig::ACTIVE.input.power) | (1ULL << extraWakePin),
+                                         /*wakeLow=*/true);
+    freeink::PowerManager::armTimerWakeup(timerWakeMicros);
+    freeink::PowerManager::deepSleep();
+  }
+#endif
   freeink::PowerManager::deepSleepUntilPowerButtonOrTimer(powerOffRequested ? 0 : timerWakeMicros);
 }
 
