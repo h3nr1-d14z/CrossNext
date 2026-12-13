@@ -13,9 +13,13 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <string>
 
 #include "SudokuCore.h"
 #include "SudokuGame.h"
+#include "SudokuPrefs.h"
+#include "SudokuSteps.h"
+#include "SudokuStrategies.h"
 
 namespace {
 
@@ -125,11 +129,17 @@ void testTheUnitIndexingCoversEveryCellThreeTimes() {
 }
 
 void testTheLevelAndCeilingMapsAgree() {
-  for (int rung = 0; rung < sudoku::kTechniqueCount; ++rung) {
+  // The generator grades up to Expert's ceiling; the rungs above it serve the
+  // hint and the guide only, and grade as Expert without being carved for.
+  const int graded = static_cast<int>(sudoku::ceilingFor(sudoku::Level::Expert));
+  for (int rung = 0; rung <= graded; ++rung) {
     const auto technique = static_cast<sudoku::Technique>(rung);
     const sudoku::Level level = sudoku::levelOf(technique);
     check(static_cast<int>(sudoku::ceilingFor(level)) >= rung, "a level's ceiling covers its own techniques");
   }
+  for (int rung = graded + 1; rung < sudoku::kTechniqueCount; ++rung)
+    check(sudoku::levelOf(static_cast<sudoku::Technique>(rung)) == sudoku::Level::Expert,
+          "a rung past the generator grades as Expert");
   // The bands must partition the ladder in order, or the floor argument in
   // carve() is not sound: a technique above a level's ceiling has to land in a
   // strictly higher level.
@@ -292,6 +302,183 @@ void testTheLabelIsNeverWrong() {
     }
   }
   check(generated >= 30, "enough puzzles to mean anything");
+}
+
+// The answer, by brute force. False unless there is exactly one.
+bool bruteSolve(const uint8_t given[sudoku::kCells], uint8_t out[sudoku::kCells]) {
+  if (solutionCount(given, 2) != 1) return false;
+  std::memcpy(out, given, sizeof(uint8_t) * sudoku::kCells);
+  // Fill cell by cell, keeping whichever digit still leaves a solution.
+  for (int cell = 0; cell < sudoku::kCells; ++cell) {
+    if (out[cell]) continue;
+    for (int digit = 1; digit <= sudoku::kSize; ++digit) {
+      if (!bruteFits(out, cell, digit)) continue;
+      out[cell] = static_cast<uint8_t>(digit);
+      if (solutionCount(out, 1) == 1) break;
+      out[cell] = 0;
+    }
+    if (!out[cell]) return false;
+  }
+  return true;
+}
+
+// Every step findStep takes from `given`, checked against the brute-force
+// answer: a placement is the true digit, a removal never takes the true digit
+// and only takes what is there, and the words say what the step does. Counts
+// each technique into `used`. True when the steps alone finish the grid.
+bool stepsAreSound(const uint8_t given[sudoku::kCells], const uint8_t answer[sudoku::kCells], int* used) {
+  sudoku::Grid grid;
+  if (!sudoku::load(grid, given)) return false;
+  sudoku::Step step;
+  for (int guard = 0; guard < 2000; ++guard) {
+    if (sudoku::isComplete(grid)) return true;
+    if (!sudoku::findStep(grid, sudoku::hardestTechnique(), step)) return false;
+    if (used) ++used[static_cast<int>(step.technique)];
+    const std::string words = sudoku::explainStep(step);
+    if (step.places()) {
+      checkEq(step.placeDigit, answer[step.placeCell], "a step places the true digit");
+      check(step.removalCount == 0, "a placing step removes nothing");
+      check(words.find("Điền") != std::string::npos, "a placing step says what to fill");
+    } else {
+      check(step.removalCount > 0, "an eliminating step removes something");
+      check(words.find("Xoá") != std::string::npos, "an eliminating step says what to remove");
+      for (int i = 0; i < step.removalCount; ++i) {
+        const auto& r = step.removals[i];
+        check((r.digits & sudoku::bitFor(answer[r.cell])) == 0, "a step never removes the true digit");
+        check(grid.value[r.cell] == 0 && (grid.candidate[r.cell] & r.digits) == r.digits,
+              "a step removes only candidates that are there");
+      }
+    }
+    check(step.markCount > 0, "a step marks its proof");
+    if (!sudoku::applyStep(grid, step)) {
+      check(false, "a step never breaks the grid");
+      return false;
+    }
+  }
+  return false;
+}
+
+// A symmetric dig that keeps a pair out while the full ladder, less the unique
+// rectangle, still solves: harder than the generator's, so the new rungs fire.
+bool solvesWithoutUniqueness(const uint8_t given[sudoku::kCells]) {
+  sudoku::Grid grid;
+  if (!sudoku::load(grid, given)) return false;
+  for (int guard = 0; guard < 2000; ++guard) {
+    if (sudoku::isComplete(grid)) return true;
+    sudoku::Step step;
+    bool found = false;
+    for (int rung = 1; rung < sudoku::kTechniqueCount && !found; ++rung) {
+      if (static_cast<sudoku::Technique>(rung) == sudoku::Technique::UniqueRectangle) continue;
+      found = sudoku::findStepOf(grid, static_cast<sudoku::Technique>(rung), step);
+    }
+    if (!found || !sudoku::applyStep(grid, step)) return false;
+  }
+  return false;
+}
+
+void digHard(uint8_t given[sudoku::kCells], sudoku::Workspace& work, uint32_t& rng) {
+  uint8_t solution[sudoku::kCells];
+  while (!sudoku::fillComplete(solution, work, rng)) {
+  }
+  std::memcpy(given, solution, sizeof(solution));
+  int leader[41];
+  for (int i = 0; i <= 40; ++i) leader[i] = i;
+  for (int i = 40; i > 0; --i) {
+    const int j = static_cast<int>(sudoku::nextRandom(rng) % static_cast<uint32_t>(i + 1));
+    const int t = leader[i];
+    leader[i] = leader[j];
+    leader[j] = t;
+  }
+  for (const int a : leader) {
+    const int b = sudoku::kCells - 1 - a;
+    const uint8_t ka = given[a], kb = given[b];
+    given[a] = given[b] = 0;
+    if (!solvesWithoutUniqueness(given)) {
+      given[a] = ka;
+      given[b] = kb;
+    }
+  }
+}
+
+void testEveryStepIsSoundAgainstTheAnswer() {
+  sudoku::Workspace work;
+  int used[sudoku::kTechniqueCount] = {};
+  uint32_t rng = 0x5EED0042u;
+  int puzzles = 0;
+  for (int i = 0; i < sudoku::kLevelCount; ++i) {
+    for (int trial = 0; trial < 10; ++trial) {
+      sudoku::Puzzle puzzle;
+      if (!sudoku::generate(puzzle, static_cast<sudoku::Level>(i), work, rng, kAttempts)) continue;
+      check(stepsAreSound(puzzle.given, puzzle.solution, used), "steps finish a generated puzzle");
+      ++puzzles;
+    }
+  }
+  int hard = 0;
+  for (int trial = 0; trial < 300; ++trial) {
+    uint8_t given[sudoku::kCells], answer[sudoku::kCells];
+    digHard(given, work, rng);
+    if (!bruteSolve(given, answer)) continue;  // a rare dig that lost uniqueness
+    check(stepsAreSound(given, answer, used), "steps finish a hard dig");
+    ++hard;
+  }
+  check(puzzles >= 36 && hard >= 250, "enough puzzles to mean anything");
+  std::printf("  steps over %d generated and %d hard puzzles:", puzzles, hard);
+  for (int t = 1; t < sudoku::kTechniqueCount; ++t)
+    if (used[t]) std::printf(" %s %d,", sudoku::techniqueName(static_cast<sudoku::Technique>(t)), used[t]);
+  std::printf("\n");
+}
+
+void testFindStepIsHonestOnFinishedAndBrokenGrids() {
+  sudoku::Workspace work;
+  uint32_t rng = 0x00C0FFEEu;
+  uint8_t solution[sudoku::kCells];
+  check(sudoku::fillComplete(solution, work, rng), "a grid to finish");
+  sudoku::Grid grid;
+  sudoku::load(grid, solution);
+  sudoku::Step step;
+  check(!sudoku::findStep(grid, sudoku::hardestTechnique(), step), "no step on a finished grid");
+  sudoku::clear(grid);
+  grid.candidate[40] = 0;
+  check(!sudoku::findStep(grid, sudoku::hardestTechnique(), step), "no step on a broken grid");
+}
+
+void testEveryStrategyShowsItsTechnique() {
+  check(sudoku::strategyCount() >= 23, "the guide covers every technique and variant");
+  int last = 0;
+  for (int i = 0; i < sudoku::strategyCount(); ++i) {
+    const sudoku::Strategy& entry = sudoku::strategyAt(i);
+    char what[96];
+    std::snprintf(what, sizeof(what), "strategy %d (%s)", i, sudoku::techniqueName(entry.technique));
+    check(static_cast<int>(entry.technique) >= last, "the guide runs easiest first");
+    last = static_cast<int>(entry.technique);
+    check(entry.title && *entry.title && entry.summary && *entry.summary && entry.body && *entry.body, what);
+    check(std::strlen(entry.body) <= 1200, "a lesson stays short");  // bytes: Vietnamese is 1-3 a letter
+    uint8_t given[sudoku::kCells], answer[sudoku::kCells];
+    bool parsed = entry.puzzle && std::strlen(entry.puzzle) == sudoku::kCells;
+    for (int c = 0; parsed && c < sudoku::kCells; ++c) {
+      const char ch = entry.puzzle[c];
+      given[c] = static_cast<uint8_t>(ch >= '1' && ch <= '9' ? ch - '0' : 0);
+    }
+    check(parsed, what);
+    if (!parsed) continue;
+    check(bruteSolve(given, answer), "a guide puzzle has exactly one answer");
+    check(stepsAreSound(given, answer, nullptr), "a guide puzzle is finished soundly by the ladder");
+    sudoku::Grid before;
+    sudoku::Step step;
+    const bool shown = sudoku::exampleFor(entry, before, step);
+    if (!shown) std::printf("  no example for %s\n", what);
+    check(shown, "every guide entry has its example");
+    if (!shown) continue;
+    check(step.technique == entry.technique, "the example uses the entry's technique");
+    check(entry.variant == sudoku::Variant::Plain || step.variant == entry.variant, "and its variant");
+    check(!sudoku::explainStep(step).empty(), "the example explains itself");
+    check(sudoku::strategyIndexFor(entry.technique, entry.variant) == i, "an entry is found by its technique");
+  }
+  for (int t = 1; t < sudoku::kTechniqueCount; ++t) {
+    const auto technique = static_cast<sudoku::Technique>(t);
+    check(sudoku::strategyIndexFor(technique, sudoku::Variant::Plain) >= 0, "every technique has a lesson");
+    check(std::strlen(sudoku::techniqueTitle(technique)) > 0, "every technique has a title");
+  }
 }
 
 void testHintsAlwaysNameTheTruth() {
@@ -792,9 +979,88 @@ void reportGenerationCost() {
 
 }  // namespace
 
+void testPrefsReadEveryVersion() {
+  const uint8_t v1[] = {1, 0};
+  sudoku::Prefs p = sudoku::decodePrefs(v1, sizeof(v1));
+  check(!p.showMatches && p.numberFirst && p.explainHints && p.showTimer, "version 1 keeps the defaults for the rest");
+  const uint8_t v2[] = {2, 1, 0};
+  check(sudoku::decodePrefs(v2, sizeof(v2)).numberFirst, "version 2's cell first is not trusted");
+  const uint8_t v3[] = {3, 1, 0};
+  check(!sudoku::decodePrefs(v3, sizeof(v3)).numberFirst, "version 3's cell first is kept");
+  sudoku::Prefs mine;
+  mine.showMatches = false;
+  mine.explainHints = false;
+  mine.markMistakes = true;
+  mine.shadeUnits = false;
+  mine.showTimer = false;
+  uint8_t bytes[sudoku::kPrefsBytes];
+  sudoku::encodePrefs(mine, bytes);
+  const sudoku::Prefs back = sudoku::decodePrefs(bytes, sizeof(bytes));
+  check(!back.showMatches && back.numberFirst && !back.explainHints && back.markMistakes && !back.shadeUnits &&
+            !back.showTimer,
+        "version 4 reads back what it wrote");
+  const uint8_t future[] = {9, 1, 1, 1, 1, 1, 1};
+  check(sudoku::decodePrefs(future, sizeof(future)).showTimer && !sudoku::decodePrefs(future, sizeof(future)).markMistakes,
+        "a newer file is not misread");
+  check(sudoku::decodePrefs(v1, 1).showMatches, "a cut file gives the defaults");
+}
+
+void testTheHintGridTrustsOnlyRightNotes() {
+  sudoku::Workspace work;
+  uint32_t rng = 0x2468ACE1u;
+  const sudoku::Puzzle puzzle = aPuzzle(sudoku::Level::Hard, rng, work);
+  sudoku::Game game;
+  sudoku::startGame(game, puzzle);
+  int a = -1, b = -1;
+  for (int cell = 0; cell < sudoku::kCells; ++cell) {
+    if (sudoku::isGiven(game, cell)) continue;
+    if (a < 0)
+      a = cell;
+    else if (b < 0)
+      b = cell;
+  }
+  sudoku::Grid grid;
+  check(sudoku::hintGrid(game, grid) == sudoku::kNoCell, "no notes: nothing lost");
+  const sudoku::Mask all = grid.candidate[a];
+  // A note set holding the answer narrows the candidates to it.
+  game.note[a] = static_cast<sudoku::Mask>(sudoku::bitFor(puzzle.solution[a]) | sudoku::bitFor(puzzle.solution[a] % 9 + 1));
+  check(sudoku::hintGrid(game, grid) == sudoku::kNoCell, "notes with the answer are trusted");
+  checkEq(grid.candidate[a], static_cast<sudoku::Mask>(all & game.note[a]), "the notes narrow the candidates");
+  // Every step from those candidates is still true.
+  sudoku::Step step;
+  check(sudoku::findStep(grid, sudoku::hardestTechnique(), step), "a step is found from the player's notes");
+  if (step.places()) check(puzzle.solution[step.placeCell] == step.placeDigit, "the step places the answer");
+  for (int n = 0; n < step.removalCount; ++n)
+    check(!(step.removals[n].digits & sudoku::bitFor(puzzle.solution[step.removals[n].cell])),
+          "the step never removes the answer");
+  // Notes without the answer are reported, not reasoned from.
+  game.note[b] = static_cast<sudoku::Mask>(sudoku::kAllDigits & ~sudoku::bitFor(puzzle.solution[b]));
+  checkEq(sudoku::hintGrid(game, grid), b, "notes that lost the answer are named");
+  // A wrong number is left out of the position, so it cannot mislead.
+  game.note[b] = 0;
+  game.entry[a] = static_cast<uint8_t>(puzzle.solution[a] % 9 + 1);
+  game.note[a] = 0;
+  sudoku::hintGrid(game, grid);
+  checkEq(grid.value[a], 0, "a wrong number is not taken as known");
+  // Removing notes: written first where there were none, one undo each.
+  game.entry[a] = 0;
+  const uint8_t undoBefore = game.undoCount;
+  const sudoku::Mask candidates = grid.candidate[b];
+  const sudoku::Mask drop = static_cast<sudoku::Mask>(candidates & ~sudoku::bitFor(puzzle.solution[b]) & (candidates - 1) & candidates);
+  check(sudoku::removeNotes(game, b, drop ? drop : sudoku::bitFor(1), candidates) == 1 || drop == 0,
+        "removing from a cell with no notes writes them");
+  if (drop) {
+    checkEq(game.note[b], static_cast<sudoku::Mask>(candidates & ~drop), "what was removed is gone, the rest written");
+    checkEq(int(game.undoCount), int(undoBefore) + 1, "one undo step for the cell");
+    check(sudoku::removeNotes(game, b, drop, candidates) == 0, "removing again changes nothing");
+  }
+}
+
 int main() {
   std::printf("Sudoku rules\n");
   testTheUnitIndexingCoversEveryCellThreeTimes();
+  testPrefsReadEveryVersion();
+  testTheHintGridTrustsOnlyRightNotes();
   testTheLevelAndCeilingMapsAgree();
   testFillCompleteAlwaysProducesALegalGrid();
   testSolvingACompleteGridIsImmediate();
@@ -806,6 +1072,10 @@ int main() {
   testHintsAlwaysNameTheTruth();
   testAHintOnAFinishedBoardIsHonestlyEmpty();
   testEveryNoticeFitsTheCapsule();
+  std::printf("Sudoku steps\n");
+  testFindStepIsHonestOnFinishedAndBrokenGrids();
+  testEveryStepIsSoundAgainstTheAnswer();
+  testEveryStrategyShowsItsTechnique();
   std::printf("Sudoku game\n");
   testNoTapOnAnyCellIsEverDead();
   testHoldPencilsAndRubsOut();

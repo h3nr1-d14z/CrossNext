@@ -10,6 +10,8 @@ inline const char* techniqueName(sudoku::Technique value) {
       StrId::STR_UI_CELL_TRIO_EDD718, StrId::STR_UI_DIGIT_TRIO_4784B1, StrId::STR_UI_RECTANGLE_B3F3D5,
       StrId::STR_UI_Y_CHAIN_A8816A,   StrId::STR_UI_SWORDFISH_78C392};
   const int index = static_cast<int>(value);
+  // The rungs past Swordfish have no translation yet: the core's own name.
+  if (index >= 11 && index < sudoku::kTechniqueCount) return sudoku::techniqueName(value);
   return I18N.get(labels[index >= 0 && index < 11 ? index : 0]);
 }
 inline const char* levelName(sudoku::Level value) {

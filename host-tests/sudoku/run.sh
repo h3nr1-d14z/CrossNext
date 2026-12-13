@@ -9,5 +9,5 @@ BUILD_DIR="${TMPDIR:-/tmp}/$(basename "${CXX:-c++}")-sudoku-tests-$(cd ../.. && 
 mkdir -p "$BUILD_DIR"
 SRC=../../src/apps_local/sudoku
 "${CXX:-c++}" -std=c++17 -Wall -Wextra -Werror -O2 -I$SRC \
-  test_sudoku.cpp $SRC/SudokuCore.cpp -o "$BUILD_DIR/test_sudoku"
+  test_sudoku.cpp $SRC/SudokuCore.cpp $SRC/SudokuSteps.cpp $SRC/SudokuStrategies.cpp -o "$BUILD_DIR/test_sudoku"
 "$BUILD_DIR/test_sudoku"

@@ -21,6 +21,8 @@ enum class Screen : uint8_t {
   Board,
   Result,
   ConfirmNew,
+  Strategies,  // the guide's list
+  Strategy,    // one lesson
 };
 
 // Where Back goes from `screen`. Exhaustive switch and no default, so a new
@@ -35,7 +37,11 @@ constexpr Screen back(const Screen screen) {
     case Screen::ConfirmNew:
     case Screen::HowTo:
     case Screen::Settings:
+    case Screen::Strategies:
       return Screen::Menu;
+    case Screen::Strategy:
+      // From a hint, Back returns to the board instead: the activity decides.
+      return Screen::Strategies;
     case Screen::Board:
       // Leaving a puzzle goes to the menu, not out of the app: the first Back
       // means stop solving, the second means leave. The puzzle is saved either

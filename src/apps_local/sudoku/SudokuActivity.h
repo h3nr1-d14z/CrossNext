@@ -10,12 +10,15 @@
 // like.
 
 #include <memory>
+#include <string>
 
 #include "../../activities/Activity.h"
 #include "../ui/ToyboxScreen.h"
 #include "SudokuFlow.h"
 #include "SudokuGame.h"
+#include "SudokuPrefs.h"
 #include "SudokuScreens.h"
+#include "SudokuSteps.h"
 
 class SudokuActivity final : public Activity {
  public:
@@ -48,7 +51,13 @@ class SudokuActivity final : public Activity {
   void loadState();
   void saveState();
   void loadPreferences();
-  bool savePreferences(bool showMatches, bool numberFirst);
+  bool savePreferences(const sudoku::Prefs& next);
+  void toggleSetting(int row);
+  // The explained hint: find the next step on the board and show it.
+  void explainHint();
+  void applyHintStep();
+  void openStrategy(int index, bool fromBoard);
+  void startPractice(int index);
   void pressCell(int cell);
   // 0 for Erase.
   void pressKey(int digit);
@@ -76,11 +85,27 @@ class SudokuActivity final : public Activity {
   sudoku::Level menuLevel = sudoku::Level::Easy;
   bool hasGame = false;
   sudoku::Level pendingLevel = sudoku::Level::Easy;
-  bool showMatches = true;
-  bool pendingShowMatches = true;
-  // Numbers are chosen before cells, and stay chosen. The default since 1.19.1:
-  // one tap per cell instead of two.
-  bool numberFirst = true;
+  // The player's settings. Number first is the default since 1.20.0: one tap
+  // per cell instead of two.
+  sudoku::Prefs prefs{};
+
+  // An explained hint on the board, until it is applied or closed.
+  bool explaining = false;
+  sudoku::Step hintStep{};
+  sudoku::Grid hintPosition{};
+  std::string hintText;
+
+  // The strategy guide.
+  int strategiesPage = 0;
+  int strategyIndex = 0;
+  int strategyPage = 0;
+  bool strategyFromBoard = false;
+  bool strategyHasExample = false;
+  sudoku::Grid strategyBefore{};
+  sudoku::Step strategyStep{};
+  std::string strategyText;
+  // A lesson's puzzle waiting on "replace the current game?", or -1.
+  int pendingPractice = -1;
   // A hold in progress: a cell, or 100 + a number key; -1 for none.
   int holdTarget = -1;
   unsigned long holdSinceMs = 0;

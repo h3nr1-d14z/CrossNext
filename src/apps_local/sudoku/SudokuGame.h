@@ -303,6 +303,40 @@ inline int hintTarget(const Game& game) {
   return kNoCell;
 }
 
+// The position a teaching hint reasons from: the clues and the player's right
+// numbers, and in each empty cell its candidates, narrowed to the player's own
+// notes where there are any, so the hint speaks about what is on the board.
+// Returns kNoCell, or a cell whose notes have lost its answer: no deduction
+// from those notes can be trusted, so that is what to say instead.
+inline int hintGrid(const Game& game, Grid& out) {
+  uint8_t known[kCells];
+  for (int cell = 0; cell < kCells; ++cell) {
+    const uint8_t value = valueAt(game, cell);
+    known[cell] = value == game.puzzle.solution[cell] ? value : 0;
+  }
+  if (!load(out, known)) return kNoCell;
+  for (int cell = 0; cell < kCells; ++cell) {
+    if (out.value[cell] != 0 || game.note[cell] == 0) continue;
+    const Mask narrowed = static_cast<Mask>(out.candidate[cell] & game.note[cell]);
+    if (!(narrowed & bitFor(game.puzzle.solution[cell]))) return cell;
+    out.candidate[cell] = narrowed;
+  }
+  return kNoCell;
+}
+
+// A hint's eliminations, made in the player's notes, one undo step a cell. A
+// cell with no notes gets its candidates written first, so what was removed is
+// visible as gone rather than never there. `candidates` is what hintGrid gave.
+inline int removeNotes(Game& game, const int cell, const Mask digits, const Mask candidates) {
+  if (cell < 0 || cell >= kCells || valueAt(game, cell) != 0) return 0;
+  const Mask before = game.note[cell] ? game.note[cell] : candidates;
+  const Mask after = static_cast<Mask>(before & ~digits);
+  if (game.note[cell] != 0 && after == game.note[cell]) return 0;
+  pushUndo(game, cell);
+  game.note[cell] = after;
+  return 1;
+}
+
 inline void startGame(Game& game, const Puzzle& puzzle) {
   game = Game{};
   game.puzzle = puzzle;

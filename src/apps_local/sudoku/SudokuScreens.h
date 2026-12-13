@@ -6,8 +6,12 @@
 // tappable.
 
 #include "../ui/ToyboxScreen.h"
+#include <string>
+
 #include "SudokuFlow.h"
 #include "SudokuGame.h"
+#include "SudokuPrefs.h"
+#include "SudokuSteps.h"
 
 namespace sudokuui {
 
@@ -37,9 +41,22 @@ enum : fui::ActionId {
   ActionDigit = 17,
   ActionToggleOrder = 18,
   ActionAutoNotes = 19,
+  // A settings switch, value = which (SettingRow).
+  ActionToggleSetting = 20,
+  // The explained hint's buttons.
+  ActionHintApply = 21,
+  ActionHintLearn = 22,
+  ActionHintClose = 23,
+  // The strategy guide: a row of the list (value = strategy index), its pages,
+  // and practising on the lesson's puzzle.
+  ActionOpenStrategy = 24,
+  ActionStrategyPage = 25,  // value = page to show
+  ActionPractice = 26,
 };
 
-enum class MenuRow : int { Settings = 0, HowTo, Count };
+enum class SettingRow : int { Matches = 0, NumberFirst, ExplainHints, Mistakes, ShadeUnits, Timer, Count };
+
+enum class MenuRow : int { Settings = 0, HowTo, Strategies, Count };
 
 struct MenuModel {
   sudoku::Level level = sudoku::Level::Easy;
@@ -53,9 +70,24 @@ struct MenuModel {
 
 struct SettingsModel {
   sudoku::Level level = sudoku::Level::Easy;
-  bool showMatches = true;
-  bool numberFirst = false;
+  sudoku::Prefs prefs{};
   bool saveFailed = false;
+};
+
+// The guide's list, a page of it at a time.
+struct StrategiesModel {
+  int page = 0;
+};
+int strategyListPages();
+
+// One lesson: page 0 is the text, page 1 the lesson's example on a board.
+struct StrategyModel {
+  int index = 0;
+  int page = 0;
+  bool hasExample = false;
+  sudoku::Grid before{};
+  sudoku::Step step{};
+  std::string explanation;
 };
 
 struct HowToModel {
@@ -75,6 +107,17 @@ struct BoardModel {
   int heldKey = -1;
   // Takes the status line's place until the next tap.
   const char* notice = nullptr;
+  bool showTimer = true;
+  // Wrong numbers struck out as soon as they are written.
+  bool markMistakes = false;
+  // The selected cell's row, column and box shaded.
+  bool shadeUnits = false;
+  // An explained hint on the board: the proof lit up, and a panel in place of
+  // the number keys saying what it is. Null for none.
+  const sudoku::Step* step = nullptr;
+  const char* stepText = nullptr;
+  // The candidates the hint reasoned from, shown in place of the notes.
+  const sudoku::Grid* stepGrid = nullptr;
 };
 
 struct ResultModel {
@@ -107,6 +150,8 @@ void buildSettings(toybox::Screen& screen, const SettingsModel& model);
 void buildHowTo(toybox::Screen& screen, const HowToModel& model);
 void buildBoard(toybox::Screen& screen, const BoardModel& model);
 void buildResult(toybox::Screen& screen, const ResultModel& model);
+void buildStrategies(toybox::Screen& screen, const StrategiesModel& model);
+void buildStrategy(toybox::Screen& screen, const StrategyModel& model);
 
 int howToPages();
 

@@ -10,6 +10,7 @@
 #include "../ui/PuzzleArt.h"
 #include "SudokuDigits.h"
 #include "SudokuLabels.h"
+#include "SudokuStrategies.h"
 
 namespace sudokuui {
 namespace {
@@ -30,6 +31,18 @@ fui::Rect begin(toybox::Screen& s, const char* clock = nullptr) {
 void copy(toybox::Screen& s, fui::Rect r, const char* text, int font = 4, int lines = 3,
           fui::TextAlign align = fui::TextAlign::Center) {
   fittext::draw(s.target(), r, text, font, lines, align);
+}
+// Text from the top of `r` down, rather than centred in it: lessons and hint
+// explanations read as paragraphs, not as captions.
+void prose(toybox::Screen& s, fui::Rect r, const char* text, int font = 4) {
+  if (!text || !*text) return;
+  fui::TextStyle style;
+  style.font = font;
+  style.align = fui::TextAlign::Left;
+  style.maxLines = 30;
+  const int need = fui::measureWrappedText(s.target(), text, style, r.width).height;
+  if (need > 0 && need < r.height) r.height = static_cast<int16_t>(need);
+  copy(s, r, text, font, 30, fui::TextAlign::Left);
 }
 void title(toybox::Screen& s, fui::Rect r, const char* text, int font = 2) {
   pixelui::text(s.target(), r, text, font, fui::Color::Black, fui::TextAlign::Center);
@@ -64,35 +77,110 @@ Layout layout(const fui::DeviceContext& d) {
   }
   return g;
 }
-void grid(toybox::Screen& s, fui::Rect area, const sk::Game& game, int selected = sk::kNoCell, int highlight = 0) {
+// What a board shows, from a game or from a solver's position, so the play
+// board and the guide's examples are drawn by the same code.
+struct GridView {
+  uint8_t value[sk::kCells] = {};
+  sk::Mask notes[sk::kCells] = {};
+  bool given[sk::kCells] = {};
+  bool wrong[sk::kCells] = {};  // struck out
+};
+GridView viewOf(const sk::Game& game, bool mistakes) {
+  GridView v;
+  for (int n = 0; n < sk::kCells; ++n) {
+    v.value[n] = sk::valueAt(game, n);
+    v.given[n] = sk::isGiven(game, n);
+    v.notes[n] = sk::visibleNotes(game, n);
+    // Repeated in its row, column or box; or, when asked, simply wrong.
+    v.wrong[n] = !v.given[n] && (sk::isClashing(game, n) || (mistakes && v.value[n] &&
+                                                             v.value[n] != game.puzzle.solution[n]));
+  }
+  return v;
+}
+GridView viewOf(const sk::Grid& grid) {
+  GridView v;
+  for (int n = 0; n < sk::kCells; ++n) {
+    v.value[n] = grid.value[n];
+    v.given[n] = grid.value[n] != 0;
+    v.notes[n] = grid.value[n] ? 0 : grid.candidate[n];
+  }
+  return v;
+}
+struct GridLook {
+  int selected = sk::kNoCell;
+  int highlight = 0;
+  bool shade = false;  // the selected cell's row, column and box
+  const sk::Step* step = nullptr;
+};
+bool inUnit(int unit, int cell) {
+  if (unit < 0) return false;
+  if (unit < 9) return sk::rowOf(cell) == unit;
+  if (unit < 18) return sk::columnOf(cell) == unit - 9;
+  return sk::boxOf(cell) == unit - 18;
+}
+void grid(toybox::Screen& s, fui::Rect area, const GridView& v, const GridLook& look = {}) {
   const int cell = std::min(int(area.width), int(area.height)) / 9;
   const int x = area.x + (area.width - cell * 9) / 2, y = area.y + (area.height - cell * 9) / 2;
   const bool small = cell < 40;
+  const auto* step = look.step;
+  const auto lightGray = fui::Paint::dither(fui::Color::LightGray);
   for (int n = 0; n < 81; ++n) {
     const auto r = rect(x + n % 9 * cell, y + n / 9 * cell, cell, cell);
-    const int value = sk::valueAt(game, n);
+    // Shading first, under the digits: the units a hint reasons in, or the
+    // selected cell's row, column and box.
+    bool shaded = false;
+    if (step) {
+      for (const int unit : step->units) shaded |= inUnit(unit, n);
+    } else if (look.shade && look.selected >= 0 && look.selected < sk::kCells && n != look.selected) {
+      shaded = sk::rowOf(n) == sk::rowOf(look.selected) || sk::columnOf(n) == sk::columnOf(look.selected) ||
+               sk::boxOf(n) == sk::boxOf(look.selected);
+    }
+    if (shaded) s.target().fill(r, lightGray);
+    sk::Mask lit = 0, ringed = 0, struck = 0;
+    bool marked = false;
+    if (step) {
+      for (int k = 0; k < step->markCount; ++k) {
+        if (step->marks[k].cell != n) continue;
+        marked = true;
+        (step->marks[k].group ? ringed : lit) |= step->marks[k].digits;
+      }
+      for (int k = 0; k < step->removalCount; ++k)
+        if (step->removals[k].cell == n) struck |= step->removals[k].digits;
+      if (step->placeCell == n) lit |= sk::bitFor(step->placeDigit);
+    }
+    const int value = v.value[n];
     char text[2] = {char('0' + value), 0};
     // The puzzle's own numbers are heavy, the player's light.
     if (value)
       numerals::draw(s.target(), r.inset({2, 2, 2, 2}), text, fui::Color::Black,
-                     sk::isGiven(game, n) ? sudokudigits::clue : sudokudigits::entry, small ? 700 : 1024);
+                     v.given[n] ? sudokudigits::clue : sudokudigits::entry, small ? 700 : 1024);
     else if (!small) {
-      const auto notes = sk::visibleNotes(game, n);
+      const auto notes = v.notes[n];
       const int third = (cell - 8) / 3;
       for (int d = 1; d <= 9; ++d) {
         if (!(notes & sk::bitFor(d))) continue;
         text[0] = char('0' + d);
         const auto spot = rect(r.x + 5 + (d - 1) % 3 * third, r.y + 5 + (d - 1) / 3 * third, third, third);
-        // The chosen number's notes white on black, so the cells it may go in stand out.
-        const bool lit = d == highlight;
-        if (lit) s.target().fill(spot.inset({-2, -2, -2, -2}), black, 3);
-        numerals::draw(s.target(), spot, text, lit ? fui::Color::White : fui::Color::Black, sudokudigits::note, 1024);
+        const auto chip = spot.inset({-2, -2, -2, -2});
+        // A hint's proof: one side of it white on black, the other ringed; and
+        // without a hint, the chosen number's notes, so where it may go stands out.
+        const bool fill = (lit & sk::bitFor(d)) || (!step && d == look.highlight);
+        const bool ring = !fill && (ringed & sk::bitFor(d));
+        if (fill) s.target().fill(chip, black, 3);
+        if (!fill) s.target().fill(chip, white, 3);  // clear of the shading
+        if (ring) s.target().stroke(chip, black, 2, 3);
+        numerals::draw(s.target(), spot, text, fill ? fui::Color::White : fui::Color::Black, sudokudigits::note,
+                       1024);
+        // What the hint removes: crossed out, still readable.
+        if (struck & sk::bitFor(d))
+          s.target().line({int16_t(chip.x), int16_t(chip.bottom())}, {int16_t(chip.right()), int16_t(chip.y)}, 2,
+                          black);
       }
     }
     if (small) continue;
-    if (value && value == highlight && n != selected) s.target().stroke(r.inset({5, 5, 4, 4}), black, 2, 10);
-    // Repeated in its row, column or box.
-    if (!sk::isGiven(game, n) && sk::isClashing(game, n))
+    if (value && value == look.highlight && n != look.selected) s.target().stroke(r.inset({5, 5, 4, 4}), black, 2, 10);
+    if (marked && !value) s.target().stroke(r.inset({2, 2, 1, 1}), black, 2);
+    if (v.wrong[n])
       s.target().line({int16_t(r.x + 8), int16_t(r.bottom() - 8)}, {int16_t(r.right() - 8), int16_t(r.y + 8)}, 3,
                       black);
   }
@@ -101,8 +189,9 @@ void grid(toybox::Screen& s, fui::Rect area, const sk::Game& game, int selected 
     s.target().fill(rect(x + n * cell - (n == 9 ? weight : 0), y, weight, cell * 9), black);
     s.target().fill(rect(x, y + n * cell - (n == 9 ? weight : 0), cell * 9, weight), black);
   }
-  if (selected >= 0 && selected < sk::kCells)
-    s.target().stroke(rect(x + selected % 9 * cell, y + selected / 9 * cell, cell + 1, cell + 1), black, 6);
+  const int framed = step && step->places() ? step->placeCell : look.selected;
+  if (framed >= 0 && framed < sk::kCells)
+    s.target().stroke(rect(x + framed % 9 * cell, y + framed / 9 * cell, cell + 1, cell + 1), black, 6);
 }
 constexpr sk::Game sample() {
   sk::Game game{};
@@ -112,11 +201,11 @@ constexpr sk::Game sample() {
 }
 void miniature(toybox::Screen& s, fui::Rect r, const sk::Game& game, bool hasGame) {
   if (hasGame) {
-    grid(s, r, game);
+    grid(s, r, viewOf(game, false));
     return;
   }
   static constexpr sk::Game preview = sample();
-  grid(s, r, preview);
+  grid(s, r, viewOf(preview, false));
 }
 void littleGrid(toybox::Screen& s, fui::Rect r, const char* values, int selected = -1) {
   const int cell = std::min(int(r.width), int(r.height)) / 3, x = r.x + (r.width - cell * 3) / 2,
@@ -202,12 +291,12 @@ void buildMenu(toybox::Screen& s, const MenuModel& m) {
       std::snprintf(value, sizeof(value), "%d", sk::totalSolved(m.record));
     dashboard::digits(s, rect(b.x + 62, b.y + 38, b.width - 70, 34), value);
   }
-  const int foot = wide ? 0 : 294;
+  const int foot = wide ? 0 : 340;
   miniature(s, rect(left.x + 12, left.y + 100, left.width - 24, left.height - 100 - foot), m.game, m.hasGame);
   auto controls = wide ? rect(a.x + a.width / 2 + 10, a.y, a.width / 2 - 10, a.height)
                        : rect(a.x, a.bottom() - foot, a.width, foot);
   const bool resume = sk::canResume(m.game, m.hasGame, m.level);
-  const int count = resume ? 4 : 3, gap = 8;
+  const int count = resume ? 5 : 4, gap = 8;
   const int h = std::min(62, (controls.height - 34 - gap * (count - 1)) / count);
   int y = wide ? gamepanel::centeredBlock(controls, count * h + gap * (count - 1)).y
                : controls.bottom() - count * h - gap * (count - 1);
@@ -223,6 +312,9 @@ void buildMenu(toybox::Screen& s, const MenuModel& m) {
   y += h + gap;
   action(s, rect(controls.x, y, controls.width, h), tr(STR_WORDLE_HELP), ActionMenuRow, gamepanel::Mark::Help, false,
          int(MenuRow::HowTo));
+  y += h + gap;
+  action(s, rect(controls.x, y, controls.width, h), "Chiến thuật", ActionMenuRow, gamepanel::Mark::Grid, false,
+         int(MenuRow::Strategies));
 }
 void buildConfirmNew(toybox::Screen& s) {
   const auto b = begin(s);
@@ -233,19 +325,13 @@ void buildConfirmNew(toybox::Screen& s) {
 }
 void buildSettings(toybox::Screen& s, const SettingsModel& m) {
   const auto a = begin(s);
-  const bool wide = s.device().width > s.device().height;
-  title(s, rect(a.x, a.y, a.width, 52), tr(STR_MATCH_SETTINGS), 2);
-  const int footer = wide ? a.bottom() - 52 : a.bottom() - 110;
-  const auto room = rect(a.x, a.y + 72, a.width, footer - a.y - 116);
-  constexpr int columns = 2;
-  const int rows = sk::kLevelCount / columns;
-  const auto levels = wide ? rect(room.x, room.y, room.width * 42 / 100, room.height)
-                           : rect(room.x, room.y, room.width, 36 + rows * 62 + (rows - 1) * 8);
-  title(s, rect(levels.x, levels.y, levels.width, 28), tr(STR_UI_DIFFICULTY_9106E9), 1);
-  const int cellW = (levels.width - (columns - 1) * 8) / columns;
-  const int cellH = (levels.height - 36 - (rows - 1) * 8) / rows;
+  title(s, rect(a.x, a.y, a.width, 44), "Cài đặt", 2);
+  // The level, as two rows of two.
+  pixelui::text(s.target(), rect(a.x, a.y + 50, a.width, 28), "Độ khó", 0);
+  constexpr int columns = 2, cellH = 48;
+  const int cellW = (a.width - 8) / columns;
   for (int n = 0; n < sk::kLevelCount; ++n) {
-    const auto r = rect(levels.x + n % columns * (cellW + 8), levels.y + 36 + n / columns * (cellH + 8), cellW, cellH);
+    const auto r = rect(a.x + n % columns * (cellW + 8), a.y + 82 + n / columns * (cellH + 8), cellW, cellH);
     const bool selected = s.frame().buttonSelected(ActionPickLevel, n, n == int(m.level));
     if (selected) lightui::surface(s.target(), r, black);
     dashboard::frame(s, r);
@@ -253,32 +339,131 @@ void buildSettings(toybox::Screen& s, const SettingsModel& m) {
                   selected ? fui::Color::White : fui::Color::Black, fui::TextAlign::Center);
     dashboard::hit(s, r, ActionPickLevel, n);
   }
-  const auto help = wide ? rect(levels.right() + 18, room.y, room.right() - levels.right() - 18, room.height)
-                         : rect(room.x, levels.bottom() + 16, room.width, room.bottom() - levels.bottom() - 16);
-  const int boxH = std::min(124, (help.height - 12) / 2);
-  const StrId names[] = {StrId::STR_SDK_MATCHES, StrId::STR_SDK_ORDER};
-  const StrId details[] = {StrId::STR_SDK_MATCHES_COPY, StrId::STR_SDK_ORDER_COPY};
-  for (int n = 0; n < 2; ++n) {
-    const auto r = rect(help.x, help.y + n * (boxH + 12), help.width, boxH);
+  // The switches, one row each: a name and what it does.
+  struct Row {
+    const char* name;
+    const char* detail;
+    bool on;
+  };
+  const Row rows[] = {
+      {"Tô số đang chọn", "Tô số đó trên bàn và trong ghi chú.", m.prefs.showMatches},
+      {"Chọn số trước", "Chạm số, rồi chạm từng ô cần điền.", m.prefs.numberFirst},
+      {"Gợi ý có giải thích", "Hint chỉ chiến thuật và vì sao.", m.prefs.explainHints},
+      {"Báo số sai ngay", "Số sai bị gạch ngay khi điền.", m.prefs.markMistakes},
+      {"Tô hàng, cột, khối", "Tô nhạt quanh ô đang chọn.", m.prefs.shadeUnits},
+      {"Hiện đồng hồ", "Thời gian giải ở đầu màn hình.", m.prefs.showTimer},
+  };
+  const int top = a.y + 82 + 2 * cellH + 8 + 14, footer = m.saveFailed ? 34 : 0;
+  const int count = int(SettingRow::Count), gap = 6;
+  const int h = std::min(76, (a.bottom() - footer - top - (count - 1) * gap) / count);
+  for (int n = 0; n < count; ++n) {
+    const auto r = rect(a.x, top + n * (h + gap), a.width, h);
     dashboard::frame(s, r);
-    dashboard::hit(s, r, n ? ActionToggleOrder : ActionToggleMatches);
-    pixelui::text(s.target(), rect(r.x + 12, r.y + 10, r.width - 68, 32), I18N.get(names[n]), 0);
-    dashboard::check(s, rect(r.right() - 44, r.y + 11, 30, 30), n ? m.numberFirst : m.showMatches);
-    copy(s, rect(r.x + 12, r.y + 46, r.width - 24, r.height - 54), I18N.get(details[n]), 4, boxH < 110 ? 1 : 2);
+    dashboard::hit(s, r, ActionToggleSetting, n);
+    pixelui::text(s.target(), rect(r.x + 12, r.y + 4, r.width - 68, h / 2), rows[n].name, 0);
+    copy(s, rect(r.x + 12, r.y + h / 2, r.width - 68, h / 2 - 4), rows[n].detail, 4, 1, fui::TextAlign::Left);
+    dashboard::check(s, rect(r.right() - 44, r.y + (h - 30) / 2, 30, 30), rows[n].on);
   }
-  if (m.saveFailed) copy(s, rect(a.x, footer - 36, a.width, 32), tr(STR_SDK_SETTINGS_SAVE_FAILED), 4, 1);
+  if (m.saveFailed) copy(s, rect(a.x, a.bottom() - 30, a.width, 28), tr(STR_SDK_SETTINGS_SAVE_FAILED), 4, 1);
 }
+namespace {
+constexpr int kStrategiesPerPage = 7;
+}  // namespace
+int strategyListPages() { return (sk::strategyCount() + kStrategiesPerPage - 1) / kStrategiesPerPage; }
+void buildStrategies(toybox::Screen& s, const StrategiesModel& m) {
+  auto a = begin(s);
+  const int pages = std::max(1, strategyListPages()), page = std::clamp(m.page, 0, pages - 1);
+  pageui::build(s, rect(a.x, a.bottom() - 48, a.width, 48), page + 1, pages, ActionStrategyPage, page - 1,
+                ActionStrategyPage, page + 1);
+  a.height -= 58;
+  title(s, rect(a.x, a.y, a.width, 44), "Chiến thuật", 2);
+  const int top = a.y + 52, gap = 6;
+  const int h = (a.bottom() - top - (kStrategiesPerPage - 1) * gap) / kStrategiesPerPage;
+  for (int k = 0; k < kStrategiesPerPage; ++k) {
+    const int index = page * kStrategiesPerPage + k;
+    if (index >= sk::strategyCount()) break;
+    const auto& item = sk::strategyAt(index);
+    const auto r = rect(a.x, top + k * (h + gap), a.width, h);
+    dashboard::frame(s, r);
+    dashboard::hit(s, r, ActionOpenStrategy, index);
+    char number[4];
+    std::snprintf(number, sizeof(number), "%d", index + 1);
+    pixelui::text(s.target(), rect(r.x + 6, r.y, 34, h), number, 1, fui::Color::Black, fui::TextAlign::Center);
+    pixelui::text(s.target(), rect(r.x + 46, r.y + 4, r.width - 54, h / 2), item.title, 0);
+    copy(s, rect(r.x + 46, r.y + h / 2, r.width - 54, h / 2 - 4), item.summary, 4, 1, fui::TextAlign::Left);
+  }
+}
+void buildStrategy(toybox::Screen& s, const StrategyModel& m) {
+  auto a = begin(s);
+  const auto& item = sk::strategyAt(std::clamp(m.index, 0, sk::strategyCount() - 1));
+  const int pages = m.hasExample ? 2 : 1, page = std::clamp(m.page, 0, pages - 1);
+  // Practising sits above the pager on every page: the lesson is worth trying.
+  pageui::build(s, rect(a.x, a.bottom() - 48, a.width, 48), page + 1, pages, ActionStrategyPage, page - 1,
+                ActionStrategyPage, page + 1);
+  const auto practise = rect(a.x, a.bottom() - 112, a.width, 56);
+  action(s, practise, "Luyện tập với ván này", ActionPractice, gamepanel::Mark::Play, true);
+  a.height -= 122;
+  copy(s, rect(a.x, a.y, a.width, 40), item.title, 1, 1);
+  if (page == 0) {
+    copy(s, rect(a.x, a.y + 44, a.width, 30), item.summary, 0, 1);
+    prose(s, rect(a.x, a.y + 84, a.width, a.height - 84), item.body);
+    return;
+  }
+  // Room under the board for the explanation, five lines or so.
+  const int side = std::min(int(a.width), int(a.height) - 44 - 150);
+  const auto board = rect(a.x + (a.width - side) / 2, a.y + 44, side, side);
+  GridLook look;
+  look.step = &m.step;
+  grid(s, board, viewOf(m.before), look);
+  prose(s, rect(a.x, board.bottom() + 10, a.width, a.bottom() - board.bottom() - 10), m.explanation.c_str());
+}
+namespace {
+// Where the number keys were: what the hint found, why, and what to do next.
+void hintPanel(toybox::Screen& s, fui::Rect r, const sk::Step& step, const char* why) {
+  const int buttons = 58, gap = 8;
+  dashboard::frame(s, rect(r.x, r.y, r.width, r.height - buttons - gap));
+  pixelui::text(s.target(), rect(r.x + 12, r.y + 6, r.width - 24, 34), sk::techniqueTitle(step.technique), 0);
+  prose(s, rect(r.x + 12, r.y + 44, r.width - 24, r.height - buttons - gap - 50), why);
+  const char* labels[] = {step.places() ? "Điền số" : "Xoá ghi chú", "Học cách này", "Đóng"};
+  const fui::ActionId actions[] = {ActionHintApply, ActionHintLearn, ActionHintClose};
+  const int w = (r.width - 2 * gap) / 3;
+  for (int n = 0; n < 3; ++n) {
+    const auto b = rect(r.x + n * (w + gap), r.bottom() - buttons, w, buttons);
+    const bool selected = s.frame().buttonSelected(actions[n], 0, n == 0);
+    if (selected)
+      lightui::surface(s.target(), b, black);
+    else
+      dashboard::frame(s, b);
+    dashboard::hit(s, b, actions[n]);
+    pixelui::text(s.target(), b.inset({2, 4, 2, 4}), labels[n], 0, selected ? fui::Color::White : fui::Color::Black,
+                  fui::TextAlign::Center);
+  }
+}
+}  // namespace
 void buildBoard(toybox::Screen& s, const BoardModel& m) {
   char text[24];
   formatClock(m.game.elapsedMs, text, sizeof(text));
-  begin(s, text);
+  begin(s, m.showTimer ? text : nullptr);
   const auto g = layout(s.device());
   if (m.generating) {
     dashboard::frame(s, g.grid, pixelui::kBorder);
     copy(s, g.grid, tr(STR_SDK_GENERATING), 4, 2);
     return;
   }
-  grid(s, g.grid, m.game, m.selectedCell, m.highlight);
+  GridView view = viewOf(m.game, m.markMistakes);
+  if (m.step && m.stepGrid)
+    for (int n = 0; n < sk::kCells; ++n)
+      if (!view.value[n]) view.notes[n] = m.stepGrid->candidate[n];
+  GridLook look;
+  look.selected = m.selectedCell;
+  look.highlight = m.highlight;
+  look.shade = m.shadeUnits;
+  look.step = m.step;
+  grid(s, g.grid, view, look);
+  if (m.step) {
+    hintPanel(s, rect(g.status.x, g.status.y, g.status.width, g.tools.bottom() - g.status.y), *m.step, m.stepText);
+    return;
+  }
   if (m.notice) {
     copy(s, g.status, m.notice, 4, 2);
   } else {

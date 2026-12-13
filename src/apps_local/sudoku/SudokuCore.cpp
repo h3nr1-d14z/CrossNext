@@ -1,5 +1,7 @@
 #include "SudokuCore.h"
 
+#include "SudokuSteps.h"
+
 namespace sudoku {
 namespace {
 
@@ -419,6 +421,24 @@ bool apply(Grid& grid, const Technique technique, bool& broken) {
       return applyXYWing(grid, broken);
     case Technique::Swordfish:
       return applyFish(grid, 3, broken);
+    case Technique::NakedQuad:
+    case Technique::HiddenQuad:
+    case Technique::Skyscraper:
+    case Technique::TwoStringKite:
+    case Technique::SimpleColoring:
+    case Technique::XYZWing:
+    case Technique::WWing:
+    case Technique::Jellyfish:
+    case Technique::UniqueRectangle:
+    case Technique::XChain:
+    case Technique::XYChain: {
+      // The rungs past the generator's ceiling run through the step finder,
+      // which also draws and explains them.
+      Step step;
+      if (!findStepOf(grid, technique, step)) return false;
+      if (!applyStep(grid, step)) broken = true;
+      return true;
+    }
   }
   return false;
 }
@@ -472,6 +492,28 @@ const char* techniqueName(const Technique technique) {
       return "Y CHAIN";
     case Technique::Swordfish:
       return "SWORDFISH";
+    case Technique::NakedQuad:
+      return "CELL QUAD";
+    case Technique::HiddenQuad:
+      return "DIGIT QUAD";
+    case Technique::Skyscraper:
+      return "SKYSCRAPER";
+    case Technique::TwoStringKite:
+      return "KITE";
+    case Technique::SimpleColoring:
+      return "COLORING";
+    case Technique::XYZWing:
+      return "XYZ WING";
+    case Technique::WWing:
+      return "W WING";
+    case Technique::Jellyfish:
+      return "JELLYFISH";
+    case Technique::UniqueRectangle:
+      return "UNIQUE RECT";
+    case Technique::XChain:
+      return "X CHAIN";
+    case Technique::XYChain:
+      return "XY CHAIN";
   }
   return "NOTHING";
 }

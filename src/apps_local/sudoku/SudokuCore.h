@@ -100,8 +100,22 @@ enum class Technique : uint8_t {
   XWing,             // a digit boxed into a rectangle across two lines
   XYWing,            // a two-candidate pivot with two pincers agreeing on a third
   Swordfish,         // the three-line fish
+  // Above here the generator never goes (ceilingFor(Expert) is Swordfish):
+  // these serve the hint and the strategy guide. Appended, so the values
+  // stored in a save stay what they were.
+  NakedQuad,         // four cells in a unit whose candidates span four digits
+  HiddenQuad,        // four digits in a unit confined to the same four cells
+  Skyscraper,        // two conjugate pairs of a digit sharing one end's line
+  TwoStringKite,     // a row pair and a column pair of a digit meeting in a box
+  SimpleColoring,    // two-colouring a digit's conjugate pairs: trap or wrap
+  XYZWing,           // a three-candidate pivot with two pincers
+  WWing,             // two equal bivalue cells joined by a strong link
+  Jellyfish,         // the four-line fish
+  UniqueRectangle,   // type 1: avoid the deadly pattern
+  XChain,            // alternating strong and weak links of one digit
+  XYChain,           // a chain of bivalue cells
 };
-constexpr int kTechniqueCount = 11;
+constexpr int kTechniqueCount = 22;
 
 // Never longer than kMaxNoticeChars: these are drawn into the board's status
 // capsule, which truncates with a glyph this face does not have.
@@ -159,6 +173,17 @@ constexpr Level levelOf(const Technique technique) {
     case Technique::XWing:
     case Technique::XYWing:
     case Technique::Swordfish:
+    case Technique::NakedQuad:
+    case Technique::HiddenQuad:
+    case Technique::Skyscraper:
+    case Technique::TwoStringKite:
+    case Technique::SimpleColoring:
+    case Technique::XYZWing:
+    case Technique::WWing:
+    case Technique::Jellyfish:
+    case Technique::UniqueRectangle:
+    case Technique::XChain:
+    case Technique::XYChain:
       return Level::Expert;
   }
   return Level::Easy;
