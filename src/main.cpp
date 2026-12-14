@@ -65,6 +65,7 @@
 #include "apps_local/power/PowerMenuActivity.h"
 #include "apps_local/powerprobe/PowerProbe.h"
 #include "apps_local/network/SavedWifi.h"
+#include "apps_local/power/SleepKeyStub.h"
 #include "apps_local/power/SleepKeys.h"
 #include "apps_local/today/Today.h"
 #include "apps_local/ui/RemoteBindingActions.h"
@@ -661,6 +662,13 @@ static void armSleepKeys() {
   sleepKeysMagic = SLEEP_KEYS_MAGIC;
 #if CROSSPLAY_CAN_ARM_TIMER
   powerManager.setExtraWakePin(sleepkeys::sideArmed(c) ? SLEEP_SIDE_KEY_PIN : -1);
+  // The wake stub times the key from the instant of waking; without a gesture
+  // to tell apart it stays off and the wake is as fast as it always was.
+  if (sleepkeys::sideArmed(c) || sleepkeys::powerNeedsGesture(c))
+    sleepkeystub::arm(static_cast<uint8_t>(BoardConfig::ACTIVE.input.power),
+                      sleepkeys::sideArmed(c) ? static_cast<uint8_t>(SLEEP_SIDE_KEY_PIN) : 0xFF);
+  else
+    sleepkeystub::disarm();
 #endif
 }
 
@@ -1277,7 +1285,21 @@ void setup() {
     const uint64_t woke = fromExt1 ? esp_sleep_get_ext1_wakeup_status() : 0;
     if ((woke & (1ULL << SLEEP_SIDE_KEY_PIN)) && !(woke & (1ULL << BoardConfig::ACTIVE.input.power)))
       wakeKey = sleepkeys::Key::Side;
-    if (wakeKey == sleepkeys::Key::Side || sleepkeys::powerNeedsGesture(sleepKeys)) {
+    // The wake stub has watched the key since the instant of waking, which is
+    // the only way a double press is ever seen (SleepKeyStub.h).
+    sleepkeystub::Result timed{};
+    const bool stubbed = fromExt1 && sleepkeystub::take(timed);
+    if (stubbed) {
+      wakeKey = timed.side ? sleepkeys::Key::Side : sleepkeys::Key::Power;
+      wakeGesture = static_cast<sleepkeys::Gesture>(timed.gesture < sleepkeys::kGestures ? timed.gesture : 0);
+      wakeGestureHeld = timed.heldAtStart != 0;
+      wakeGestureRead = true;
+      LOG_INF("MAIN", "Sleep key (stub): %s %s after %u ms", timed.side ? "side" : "power",
+              wakeGesture == sleepkeys::Gesture::Hold     ? "hold"
+              : wakeGesture == sleepkeys::Gesture::Double ? "double"
+                                                          : "press",
+              static_cast<unsigned>(timed.lookedAtMs));
+    } else if (wakeKey == sleepkeys::Key::Side || sleepkeys::powerNeedsGesture(sleepKeys)) {
       const bool side = wakeKey == sleepkeys::Key::Side;
       const auto down = [side] {
         return side ? digitalRead(SLEEP_SIDE_KEY_PIN) == LOW : gpio.isPowerButtonPhysicallyPressed();
